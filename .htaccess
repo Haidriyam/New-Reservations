@@ -10,8 +10,10 @@ DirectoryIndex public/index.html index.html index.php
   RewriteRule ^api/(.*)$ api.php [L,QSA]
   RewriteRule ^api$ api.php [L,QSA]
 
-  # 2. Secret Admin Portal Route
+  # 2. Admin Portal Routes
   RewriteRule ^secret-admin-portal-xyz/?$ public/admin-portal.html [L,QSA]
+  RewriteRule ^admin/?$ public/admin-portal.html [L,QSA]
+  RewriteRule ^admin-portal/?$ public/admin-portal.html [L,QSA]
 
   # 3. Transparently route root request to public/index.html
   RewriteRule ^$ public/index.html [L]

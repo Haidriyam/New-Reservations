@@ -57,20 +57,33 @@ function applyRoleVisibility(role) {
 }
 
 function showAdminLogin() {
-  document.getElementById('admin-login-view').style.display = 'flex';
-  document.getElementById('admin-dashboard-view').style.display = 'none';
+  const loginView = document.getElementById('admin-login-view');
+  const dashView = document.getElementById('admin-dashboard-view');
+  if (loginView) loginView.style.display = 'flex';
+  if (dashView) dashView.style.display = 'none';
 }
 
 function showAdminDashboard() {
-  document.getElementById('admin-login-view').style.display = 'none';
-  document.getElementById('admin-dashboard-view').style.display = 'flex';
-  if (adminState.admin) {
-    document.getElementById('admin-user-name').textContent = adminState.admin.username;
-    document.getElementById('admin-user-role-label').textContent = adminState.admin.role || 'superadmin';
-    applyRoleVisibility(adminState.admin.role);
+  try {
+    const loginView = document.getElementById('admin-login-view');
+    const dashView = document.getElementById('admin-dashboard-view');
+    if (loginView) loginView.style.display = 'none';
+    if (dashView) dashView.style.display = 'flex';
+
+    if (adminState.admin) {
+      const uName = document.getElementById('admin-user-name');
+      const rLabel = document.getElementById('admin-user-role-label');
+      const sideBadge = document.getElementById('admin-sidebar-role-badge');
+      if (uName) uName.textContent = adminState.admin.username;
+      if (rLabel) rLabel.textContent = adminState.admin.role || 'superadmin';
+      if (sideBadge) sideBadge.textContent = (adminState.admin.role || 'superadmin').toUpperCase();
+      applyRoleVisibility(adminState.admin.role);
+    }
+    switchAdminSection('overview');
+    loadDashboardStats();
+  } catch (err) {
+    console.error('showAdminDashboard error:', err);
   }
-  loadDashboardStats();
-  switchAdminSection('overview');
 }
 
 // Quick Fill Master Admin Button
@@ -877,9 +890,6 @@ document.getElementById('form-admin-settings').addEventListener('submit', async 
     max_deposit: document.getElementById('set-max-dep').value,
     min_withdraw: document.getElementById('set-min-with').value,
     max_withdraw: document.getElementById('set-max-with').value,
-    customer_service_url: document.getElementById('set-tg-url').value,
-    admin_secret_path: document.getElementById('set-admin-path').value
-  };
     customer_service_url: document.getElementById('set-tg-url').value,
     admin_secret_path: document.getElementById('set-admin-path').value
   };
