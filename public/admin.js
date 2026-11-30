@@ -762,7 +762,10 @@ async function loadProductsTable() {
     tbody.innerHTML = data.products.map(p => `
       <tr>
         <td><img src="${p.image_url}" style="width:48px; height:40px; object-fit:cover; border-radius:4px; background:#334155;"></td>
-        <td><strong style="color:#fff;">${p.name}</strong></td>
+        <td>
+          <strong style="color:#fff;">${p.name}</strong>
+          <div style="font-size:11px; color:#38bdf8; margin-top:2px;">${p.category || 'Tech & Electronics'}</div>
+        </td>
         <td><strong style="color:#ea580c;">${parseFloat(p.price).toFixed(2)} USDT</strong></td>
         <td>${(parseFloat(p.commission_rate) * 100).toFixed(1)}%</td>
         <td>
@@ -778,18 +781,20 @@ document.getElementById('form-add-product').addEventListener('submit', async (e)
   const name = document.getElementById('prod-name-in').value;
   const price = document.getElementById('prod-price-in').value;
   const commission_rate = document.getElementById('prod-comm-in').value;
+  const category = document.getElementById('prod-cat-in')?.value || 'Tech & Electronics';
   const image_url = document.getElementById('prod-img-in').value;
 
   const data = await adminApi('/products', {
     method: 'POST',
-    body: JSON.stringify({ name, price, commission_rate, image_url })
+    body: JSON.stringify({ name, price, commission_rate, image_url, category })
   });
 
   if (data.success) {
-    alert('Product added!');
-    document.getElementById('prod-name-in').value = '';
-    document.getElementById('prod-price-in').value = '';
+    alert('Product added successfully!');
+    e.target.reset();
     loadProductsTable();
+  } else {
+    alert(data.message || 'Failed to add product.');
   }
 });
 

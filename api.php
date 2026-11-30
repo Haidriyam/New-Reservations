@@ -1483,8 +1483,8 @@ try {
     if ($method === 'POST' && $route === '/admin/products') {
         requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
         $body = getJsonInput();
-        $db->prepare("INSERT INTO products (name, price, commission_rate, image_url) VALUES (?, ?, ?, ?)")
-           ->execute([$body['name'], floatval($body['price']), floatval($body['commission_rate'] ?? 0.006), $body['image_url'] ?? '']);
+        $db->prepare("INSERT INTO products (name, price, commission_rate, image_url, category) VALUES (?, ?, ?, ?, ?)")
+           ->execute([$body['name'], floatval($body['price']), floatval($body['commission_rate'] ?? 0.006), $body['image_url'] ?? '', $body['category'] ?? 'Tech & Electronics']);
         echo json_encode(['success' => true, 'message' => 'Product added!']);
         exit;
     }
