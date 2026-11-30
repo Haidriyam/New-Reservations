@@ -440,10 +440,8 @@ function getAdminUserFilterSql($admin, $tableAlias = 'u') {
     $adminId = intval($admin['id']);
     $prefix = $tableAlias ? "{$tableAlias}." : "";
     return "(
-        {$prefix}assigned_admin_id = {$adminId}
-        OR LOWER({$prefix}assigned_admin_username) = '{$adminUser}'
-        OR LOWER({$prefix}created_by_admin) = '{$adminUser}'
-        OR LOWER({$prefix}invited_by) = '{$adminUser}'
+        ({$prefix}assigned_admin_id IS NOT NULL AND ({$prefix}assigned_admin_id = {$adminId} OR LOWER({$prefix}assigned_admin_username) = '{$adminUser}'))
+        OR ({$prefix}assigned_admin_id IS NULL AND (LOWER({$prefix}created_by_admin) = '{$adminUser}' OR LOWER({$prefix}invited_by) = '{$adminUser}'))
     )";
 }
 
@@ -453,8 +451,10 @@ function canAdminAccessUser($admin, $user) {
     $adminUser = strtolower($admin['username']);
     $adminId = intval($admin['id']);
 
-    if (!empty($user['assigned_admin_id']) && intval($user['assigned_admin_id']) === $adminId) return true;
-    if (!empty($user['assigned_admin_username']) && strtolower($user['assigned_admin_username']) === $adminUser) return true;
+    if (!empty($user['assigned_admin_id'])) {
+        return (intval($user['assigned_admin_id']) === $adminId || strtolower($user['assigned_admin_username'] ?? '') === $adminUser);
+    }
+
     if (!empty($user['created_by_admin']) && strtolower($user['created_by_admin']) === $adminUser) return true;
     if (!empty($user['invited_by']) && strtolower($user['invited_by']) === $adminUser) return true;
 
@@ -1329,8 +1329,8 @@ try {
         $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin']);
         $uid = intval($m[1]);
         $body = getJsonInput();
-        $targetAdminId = !empty($body['admin_id']) ? intval($body['admin_id']) : null;
-        $targetAdminName = trim($body['admin_username'] ?? '');
+        $targetAdminId = !empty($body['agent_id']) ? intval($body['agent_id']) : (!empty($body['admin_id']) ? intval($body['admin_id']) : null);
+        $targetAdminName = trim($body['admin_username'] ?? $body['agent_username'] ?? '');
 
         if ($targetAdminId && empty($targetAdminName)) {
             $admStmt = $db->prepare("SELECT username FROM admins WHERE id = ?");
