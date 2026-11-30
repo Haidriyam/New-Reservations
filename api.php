@@ -231,31 +231,118 @@ if ($codeCount == 0) {
     $insertCode->execute(['GOLD888', 500.00, 1, 3, $now]);
 }
 
-// Seed Latest Products if empty
+// Seed Latest Products (Ensures at least 70+ high-end tech & premium products in catalog)
 $prodCount = $db->query("SELECT COUNT(*) FROM products")->fetchColumn();
-if ($prodCount == 0) {
+if ($prodCount < 75) {
     $products = [
-        ['Sony PlayStation 5 Pro Console 2TB SSD with DualSense Wireless Controller', 699.99, 0.006, 'https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=300', 'Gaming Consoles'],
-        ['Apple iPhone 16 Pro Max 256GB Desert Titanium (Unlocked)', 1199.00, 0.006, 'https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=300', 'Smartphones'],
-        ['Apple iPhone 16 128GB Teal with Camera Control and 48MP Fusion Camera', 799.00, 0.006, 'https://images.unsplash.com/photo-1592750475338-74b7b21085ab?w=300', 'Smartphones'],
-        ['Samsung Galaxy S24 Ultra 512GB Titanium Gray with Galaxy AI & S-Pen', 1299.99, 0.006, 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=300', 'Smartphones'],
+        // 1. Smartphones & Foldables
+        ['Apple iPhone 16 Pro Max 1TB Desert Titanium', 1599.00, 0.006, 'https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=300', 'Smartphones'],
+        ['Apple iPhone 16 Pro 512GB Natural Titanium', 1299.00, 0.006, 'https://images.unsplash.com/photo-1592750475338-74b7b21085ab?w=300', 'Smartphones'],
+        ['Apple iPhone 16 Plus 256GB Ultramarine', 999.00, 0.006, 'https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=300', 'Smartphones'],
+        ['Apple iPhone 16 128GB Teal with Camera Control', 799.00, 0.006, 'https://images.unsplash.com/photo-1592750475338-74b7b21085ab?w=300', 'Smartphones'],
+        ['Samsung Galaxy S24 Ultra 1TB Titanium Black with Galaxy AI', 1659.00, 0.006, 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=300', 'Smartphones'],
+        ['Samsung Galaxy S24 Ultra 512GB Titanium Gray with S-Pen', 1299.99, 0.006, 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=300', 'Smartphones'],
+        ['Samsung Galaxy S24+ 256GB Cobalt Violet', 999.99, 0.006, 'https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=300', 'Smartphones'],
+        ['Samsung Galaxy Z Fold6 512GB AI Foldable Crafted Black', 1899.99, 0.006, 'https://images.unsplash.com/photo-1580910051074-3eb694886505?w=300', 'Smartphones'],
+        ['Samsung Galaxy Z Flip6 256GB Mint Pocket Smartphone', 1099.99, 0.006, 'https://images.unsplash.com/photo-1580910051074-3eb694886505?w=300', 'Smartphones'],
+        ['Google Pixel 9 Pro XL 512GB Tensor G4 Hazel', 1199.00, 0.006, 'https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=300', 'Smartphones'],
+        ['Google Pixel 9 Pro Fold 256GB Obsidian', 1799.00, 0.006, 'https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=300', 'Smartphones'],
+        ['Google Pixel 9 128GB AI Camera Porcelain', 799.00, 0.006, 'https://images.unsplash.com/photo-1598327105666-5b89351aff97?w=300', 'Smartphones'],
+        ['Xiaomi 14 Ultra 512GB Leica Quad Camera Edition', 1499.00, 0.006, 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=300', 'Smartphones'],
+        ['OnePlus 12 512GB Hasselblad Camera Emerald Green', 899.99, 0.006, 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=300', 'Smartphones'],
+        ['Sony Xperia 1 VI 4K HDR OLED Telephoto Smartphone', 1399.00, 0.006, 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=300', 'Smartphones'],
+
+        // 2. High-End Laptops & Ultrabooks
+        ['Apple MacBook Pro 16" M3 Max 64GB Unified Memory 1TB SSD Space Black', 3499.00, 0.006, 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300', 'Laptops & Computers'],
+        ['Apple MacBook Pro 14" M3 Pro 36GB Memory 512GB SSD Silver', 2399.00, 0.006, 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300', 'Laptops & Computers'],
         ['Apple MacBook Air 15" M3 Chip 16GB Unified Memory 512GB SSD Midnight', 1499.00, 0.006, 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300', 'Laptops & Computers'],
-        ['Apple AirPods Max Wireless Over-Ear Headphones with Active Noise Cancellation Space Gray', 549.00, 0.006, 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=300', 'Audio & Headphones'],
-        ['PlayStation VR2 Headset and PlayStation VR2 Sense Controller Horizon Bundle', 599.99, 0.006, 'https://images.unsplash.com/photo-1622979135225-d2ba269bc1df?w=300', 'Virtual Reality'],
-        ['ASUS ROG Ally X 7" 120Hz FHD Handheld Gaming Console 24GB LPDDR5X 1TB SSD', 799.99, 0.006, 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300', 'Gaming Consoles'],
-        ['Nintendo Switch - OLED Model with White Joy-Con', 349.99, 0.006, 'https://images.unsplash.com/photo-1578303512597-81e6cc155b3e?w=300', 'Gaming Consoles'],
+        ['Apple MacBook Air 13" M3 Chip 16GB Memory 256GB SSD Starlight', 1099.00, 0.006, 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300', 'Laptops & Computers'],
+        ['ASUS ROG Zephyrus G16 OLED Intel Core Ultra 9 RTX 4090 Gaming Laptop', 3299.99, 0.006, 'https://images.unsplash.com/photo-1603302576837-37561b2e2302?w=300', 'Laptops & Computers'],
+        ['Razer Blade 16 Dual-Mode Mini-LED Intel i9 RTX 4080 Gaming Laptop', 3599.99, 0.006, 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=300', 'Laptops & Computers'],
+        ['Dell XPS 16 4K OLED Intel Core Ultra 9 32GB RAM RTX 4070', 2899.00, 0.006, 'https://images.unsplash.com/photo-1593642632823-8f785ba67e45?w=300', 'Laptops & Computers'],
+        ['Lenovo Legion Pro 7i Gen 9 Intel Core i9 RTX 4090 32GB RAM', 2999.99, 0.006, 'https://images.unsplash.com/photo-1603302576837-37561b2e2302?w=300', 'Laptops & Computers'],
+        ['Microsoft Surface Laptop 7 Copilot+ Snapdragon X Elite 32GB 1TB', 1599.99, 0.006, 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300', 'Laptops & Computers'],
+        ['Alienware m18 R2 18" QHD+ 165Hz Intel Core i9 RTX 4090 64GB RAM', 3799.99, 0.006, 'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=300', 'Laptops & Computers'],
+        ['ASUS Zenbook Duo Dual 14" 3K OLED 120Hz Touchscreens Core Ultra 9', 1699.99, 0.006, 'https://images.unsplash.com/photo-1593642632823-8f785ba67e45?w=300', 'Laptops & Computers'],
+        ['HP Spectre x360 16" 2-in-1 4K OLED Touch Laptop Intel Core Ultra 7', 1999.99, 0.006, 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=300', 'Laptops & Computers'],
+
+        // 3. Tablets, Spatial Computing & VR
+        ['Apple Vision Pro 512GB Spatial Computer & Solo Knit Band', 3699.00, 0.006, 'https://images.unsplash.com/photo-1593508512255-86ab42a8e620?w=300', 'Virtual Reality'],
+        ['Apple iPad Pro 13" M4 Ultra Retina XDR OLED 1TB Nano-Texture Glass', 1999.00, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
+        ['Apple iPad Pro 11" M4 OLED Display 512GB Space Black', 1199.00, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
+        ['Apple iPad Air 13" M2 Liquid Retina Display 256GB Starlight', 899.00, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
+        ['Samsung Galaxy Tab S9 Ultra 14.6" Dynamic AMOLED 2X 512GB S-Pen', 1319.99, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
+        ['Microsoft Surface Pro 11 OLED Copilot+ PC Snapdragon X Elite', 1499.99, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
+        ['reMarkable 2 Paper Tablet with Marker Plus & Book Folio Brown Leather', 499.00, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
         ['Meta Quest 3 512GB Breakthrough Mixed Reality All-in-One Headset', 649.99, 0.006, 'https://images.unsplash.com/photo-1593508512255-86ab42a8e620?w=300', 'Virtual Reality'],
-        ['Dyson V15 Detect Cordless Vacuum Cleaner with Laser Dust Detection', 749.99, 0.006, 'https://images.unsplash.com/photo-1558317374-067fb5f30001?w=300', 'Home Appliances'],
-        ['Sony WH-1000XM5 Wireless Noise Canceling Headphones', 398.00, 0.006, 'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=300', 'Audio & Headphones'],
-        ['DJI Mini 2 SE Lightweight Foldable Drone w/ 2.7K Camera', 299.00, 0.006, 'https://images.unsplash.com/photo-1508614589041-895b88991e3e?w=300', 'Drones & Cameras'],
-        ['AutoCAD Electrical for Electrical and Automation Engineers', 99.00, 0.006, 'https://images.unsplash.com/photo-1581291518857-4e27b48ff24e?w=300', 'Software'],
-        ['DVa Cosplay Headset | Officer Dva headset props', 114.00, 0.006, 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?w=300', 'Consumer Electronics'],
-        ['SAMSUNG Galaxy Tab A7 Lite 8.7" 32GB WiFi Android Tablet', 139.00, 0.006, 'https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0?w=300', 'Computers & Tablets'],
+        ['PlayStation VR2 Headset Horizon Call of the Mountain Bundle', 599.99, 0.006, 'https://images.unsplash.com/photo-1622979135225-d2ba269bc1df?w=300', 'Virtual Reality'],
+        ['HTC Vive XR Elite All-in-One Convertible VR/MR Headset', 1099.00, 0.006, 'https://images.unsplash.com/photo-1622979135225-d2ba269bc1df?w=300', 'Virtual Reality'],
+
+        // 4. Gaming Consoles & Handhelds
+        ['Sony PlayStation 5 Pro Console 2TB SSD with DualSense Controller', 699.99, 0.006, 'https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=300', 'Gaming Consoles'],
+        ['Sony PlayStation 5 Slim Digital Edition 1TB SSD', 449.99, 0.006, 'https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=300', 'Gaming Consoles'],
+        ['PlayStation Portal Remote Player for PS5 Console 8" LCD 1080p', 199.99, 0.006, 'https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=300', 'Gaming Consoles'],
+        ['Microsoft Xbox Series X 2TB SSD Galaxy Black Special Edition', 599.99, 0.006, 'https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=300', 'Gaming Consoles'],
+        ['ASUS ROG Ally X 7" 120Hz FHD Handheld Gaming Console 24GB RAM 1TB SSD', 799.99, 0.006, 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300', 'Gaming Consoles'],
+        ['Valve Steam Deck OLED 1TB High-End Anti-Glare Glass Gaming Console', 649.00, 0.006, 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300', 'Gaming Consoles'],
+        ['Lenovo Legion Go 8.8" QHD+ 144Hz Gaming Handheld 16GB 512GB SSD', 699.99, 0.006, 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=300', 'Gaming Consoles'],
+        ['Nintendo Switch - OLED Model Mario Red Special Edition', 349.99, 0.006, 'https://images.unsplash.com/photo-1578303512597-81e6cc155b3e?w=300', 'Gaming Consoles'],
+
+        // 5. Audiophile, Headphones & Sound
+        ['Apple AirPods Max Wireless Over-Ear Headphones ANC Space Gray', 549.00, 0.006, 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=300', 'Audio & Headphones'],
+        ['Sony WH-1000XM5 Wireless Industry-Leading Noise-Canceling Headphones', 398.00, 0.006, 'https://images.unsplash.com/photo-1583394838336-acd977736f90?w=300', 'Audio & Headphones'],
+        ['Bose QuietComfort Ultra Wireless Noise-Cancelling Spatial Headphones', 429.00, 0.006, 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=300', 'Audio & Headphones'],
+        ['Sennheiser Momentum 4 Wireless Audiophile Headphones 60hr Battery', 379.95, 0.006, 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=300', 'Audio & Headphones'],
+        ['Bowers & Wilkins Px8 Flagship Wireless Active Noise Canceling Headphones', 699.00, 0.006, 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=300', 'Audio & Headphones'],
+        ['Bang & Olufsen Beoplay H95 Master-Crafted Luxury Over-Ear Headphones', 999.00, 0.006, 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=300', 'Audio & Headphones'],
+        ['Apple AirPods Pro 2 with USB-C MagSafe Case and Active Noise Cancellation', 249.00, 0.006, 'https://images.unsplash.com/photo-1572569511254-d8f925fe2cbb?w=300', 'Audio & Headphones'],
+        ['Sony WF-1000XM5 Truly Wireless Noise Canceling Earbuds Platinum Silver', 299.99, 0.006, 'https://images.unsplash.com/photo-1572569511254-d8f925fe2cbb?w=300', 'Audio & Headphones'],
+        ['Devialet Gemini II True Wireless Luxury Noise-Canceling Earbuds', 449.00, 0.006, 'https://images.unsplash.com/photo-1572569511254-d8f925fe2cbb?w=300', 'Audio & Headphones'],
+        ['Shure SM7B Cardioid Dynamic Studio Vocal Microphone', 399.00, 0.006, 'https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=300', 'Audio & Headphones'],
+        ['Bang & Olufsen Beosound Stage Dolby Atmos Luxury Soundbar Bronze Tone', 2199.00, 0.006, 'https://images.unsplash.com/photo-1545454675-3531b543be5d?w=300', 'Audio & Headphones'],
+        ['Devialet Phantom I 108dB High-Fidelity Wireless Speaker Opéra de Paris', 3200.00, 0.006, 'https://images.unsplash.com/photo-1545454675-3531b543be5d?w=300', 'Audio & Headphones'],
+
+        // 6. Smartwatches & Luxury Wearables
+        ['Apple Watch Ultra 2 GPS + Cellular 49mm Titanium Case Orange Ocean Band', 799.00, 0.006, 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300', 'Wearables & Watches'],
+        ['Apple Watch Series 10 GPS + Cellular 46mm Slate Titanium Link Bracelet', 749.00, 0.006, 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300', 'Wearables & Watches'],
+        ['Samsung Galaxy Watch Ultra 47mm LTE Titanium Gray with Marine Band', 649.99, 0.006, 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300', 'Wearables & Watches'],
+        ['Garmin Fenix 8 Solar Sapphire Multisport GPS Smartwatch Titanium 51mm', 1099.99, 0.006, 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300', 'Wearables & Watches'],
+        ['Garmin MARQ Gen 2 Aviator Luxury Modern Tool Smartwatch Titanium', 2400.00, 0.006, 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300', 'Wearables & Watches'],
+        ['TAG Heuer Connected Calibre E4 45mm Titanium Luxury Smartwatch', 1800.00, 0.006, 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300', 'Wearables & Watches'],
+        ['Oura Ring Gen 3 Horizon Titanium Smart Health Fitness Ring', 449.00, 0.006, 'https://images.unsplash.com/photo-1605100804763-247f67b3557e?w=300', 'Wearables & Watches'],
+
+        // 7. Cameras, Cinematography & Drones
+        ['Sony Alpha 7 IV Full-Frame Mirrorless Camera Body 33MP 4K 60p', 2498.00, 0.006, 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=300', 'Drones & Cameras'],
+        ['Canon EOS R5 Mark II Full-Frame Mirrorless Camera Body 45MP 8K RAW', 4299.00, 0.006, 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=300', 'Drones & Cameras'],
+        ['Fujifilm X100VI Digital Compact Camera 40.2MP Silver Edition', 1599.99, 0.006, 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=300', 'Drones & Cameras'],
+        ['Leica Q3 Full-Frame Compact Camera with Summilux 28mm f/1.7 Lens', 5995.00, 0.006, 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=300', 'Drones & Cameras'],
+        ['Hasselblad X2D 100C 100MP Medium Format Mirrorless Camera', 8199.00, 0.006, 'https://images.unsplash.com/photo-1516035069371-29a1b244cc32?w=300', 'Drones & Cameras'],
+        ['DJI Inspire 3 Professional Full-Frame 8K Cinema Drone System', 16499.00, 0.006, 'https://images.unsplash.com/photo-1508614589041-895b88991e3e?w=300', 'Drones & Cameras'],
+        ['DJI Mavic 3 Pro Cine Drone with Triple Hasselblad Camera System', 3899.00, 0.006, 'https://images.unsplash.com/photo-1508614589041-895b88991e3e?w=300', 'Drones & Cameras'],
+        ['DJI Mini 4 Pro Fly More Combo Plus with RC 2 4K HDR Drone', 1099.00, 0.006, 'https://images.unsplash.com/photo-1508614589041-895b88991e3e?w=300', 'Drones & Cameras'],
+        ['DJI Osmo Pocket 3 Creator Combo 1-Inch CMOS 4K 120fps Vlog Camera', 669.00, 0.006, 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=300', 'Drones & Cameras'],
+        ['GoPro HERO13 Black Creator Edition 5.3K 60fps Video Bundle', 599.99, 0.006, 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=300', 'Drones & Cameras'],
+        ['Insta360 X4 8K 360-Degree Waterproof Action Camera', 499.99, 0.006, 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=300', 'Drones & Cameras'],
+
+        // 8. Displays & Smart Home Tech
+        ['Samsung 57" Odyssey Neo G9 Dual 4K UHD 240Hz Curved Gaming Monitor', 2499.99, 0.006, 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=300', 'Displays & Monitors'],
+        ['LG 45" UltraGear OLED 240Hz 0.03ms WQHD Curved Gaming Monitor', 1699.99, 0.006, 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=300', 'Displays & Monitors'],
+        ['Apple Studio Display 27" 5K Retina Nano-Texture Glass Tilt Stand', 1899.00, 0.006, 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=300', 'Displays & Monitors'],
+        ['Apple Pro Display XDR 32" 6K Retina Professional Reference Monitor', 4999.00, 0.006, 'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=300', 'Displays & Monitors'],
+        ['Dyson V15s Detect Submarine Wet & Dry Cordless Vacuum Cleaner', 949.99, 0.006, 'https://images.unsplash.com/photo-1558317374-067fb5f30001?w=300', 'Smart Home'],
+        ['Dyson Purifier Hot+Cool Formaldehyde HP09 Smart Air Purifier & Heater', 769.99, 0.006, 'https://images.unsplash.com/photo-1558317374-067fb5f30001?w=300', 'Smart Home'],
+        ['Roborock S8 MaxV Ultra Robot Vacuum and Mop with RockDock Ultra', 1799.99, 0.006, 'https://images.unsplash.com/photo-1558317374-067fb5f30001?w=300', 'Smart Home'],
+        ['Segway SuperScooter GT2 High-Performance Dual-Motor Electric Scooter', 2999.99, 0.006, 'https://images.unsplash.com/photo-1558317374-067fb5f30001?w=300', 'Smart Mobility'],
         ['Logitech MX Master 3S Wireless Performance Ergonomic Mouse', 99.99, 0.006, 'https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?w=300', 'Accessories']
     ];
+
+    $checkProd = $db->prepare("SELECT id FROM products WHERE name = ?");
     $insertProduct = $db->prepare("INSERT INTO products (name, price, commission_rate, image_url, category) VALUES (?, ?, ?, ?, ?)");
     foreach ($products as $p) {
-        $insertProduct->execute($p);
+        $checkProd->execute([$p[0]]);
+        if (!$checkProd->fetch()) {
+            $insertProduct->execute($p);
+        }
     }
 }
 
