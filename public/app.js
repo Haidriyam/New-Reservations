@@ -455,12 +455,92 @@ async function loadTradeStatus() {
     el.completedTasksVal.textContent = data.completed_tasks;
     el.totalTasksVal.textContent = data.total_task;
 
+    const todayBen = parseFloat(data.today_benefits !== undefined ? data.today_benefits : (data.cycle_profit || 0)).toFixed(2);
+    const todayBenEl = document.getElementById('today-benefits-val');
+    if (todayBenEl) todayBenEl.textContent = `${todayBen} USDT`;
+
+    const personalBenEl = document.getElementById('personal-today-benefits');
+    if (personalBenEl) personalBenEl.textContent = todayBen;
+
+    const pbTotalEl = document.getElementById('pb-total-benefits');
+    if (pbTotalEl) pbTotalEl.textContent = `${todayBen} USDT`;
+
+    const pbMatchingEl = document.getElementById('pb-matching-profit');
+    if (pbMatchingEl) pbMatchingEl.textContent = `${parseFloat(data.matching_profit || 0).toFixed(2)} USDT`;
+
+    const pbTasksText = document.getElementById('pb-tasks-completed-text');
+    if (pbTasksText) pbTasksText.textContent = `${data.completed_tasks} / ${data.total_task} Tasks Done`;
+
+    const pbLuckyEl = document.getElementById('pb-lucky-profit');
+    if (pbLuckyEl) pbLuckyEl.textContent = `${parseFloat(data.lucky_profit || 0).toFixed(2)} USDT`;
+
+    const pbLuckyText = document.getElementById('pb-lucky-count-text');
+    if (pbLuckyText) pbLuckyText.textContent = `${data.lucky_count || 0} Special Allocations`;
+
+    const pbTeamEl = document.getElementById('pb-team-profit');
+    if (pbTeamEl) pbTeamEl.textContent = `${parseFloat(data.team_profit || 0).toFixed(2)} USDT`;
+
+    const pbMaxText = document.getElementById('pb-max-profit-text');
+    if (pbMaxText) pbMaxText.textContent = `Cycle Cap: $${parseFloat(data.max_profit || 10).toFixed(2)}`;
+
+    const pct = Math.min(100, Math.round((parseInt(data.completed_tasks || 0) / parseInt(data.total_task || 60)) * 100));
+    const pbPct = document.getElementById('pb-progress-pct');
+    if (pbPct) pbPct.textContent = `${pct}%`;
+    const pbFill = document.getElementById('pb-progress-fill');
+    if (pbFill) pbFill.style.width = `${pct}%`;
+
+    const pbBadge = document.getElementById('pb-cycle-badge');
+    if (pbBadge) {
+      if (parseInt(data.completed_tasks) >= parseInt(data.total_task)) {
+        pbBadge.textContent = 'Cycle Completed ✓';
+        pbBadge.style.background = '#dcfce7';
+        pbBadge.style.color = '#15803d';
+      } else {
+        pbBadge.textContent = 'Active Cycle';
+        pbBadge.style.background = '#ffedd5';
+        pbBadge.style.color = '#ea580c';
+      }
+    }
+
+    const pbLogList = document.getElementById('pb-log-list');
+    if (pbLogList) {
+      if (data.recent_profits && data.recent_profits.length > 0) {
+        pbLogList.innerHTML = data.recent_profits.map(o => `
+          <div class="pb-log-item">
+            <div class="pb-log-left">
+              <span class="pb-log-prod">${o.is_lucky_order ? '<span style="color:#ea580c; font-weight:700;">★ [Lucky Order]</span> ' : ''}${o.product_name}</span>
+              <span class="pb-log-time">${o.created_at || 'Completed'} • <code style="color:#64748b;">${o.order_no}</code></span>
+            </div>
+            <div class="pb-log-right">
+              <div class="pb-log-profit">+${parseFloat(o.commission).toFixed(2)} USDT</div>
+              <div style="font-size:10px; color:#64748b;">${parseFloat(o.amount).toFixed(2)} USDT</div>
+            </div>
+          </div>
+        `).join('');
+      } else {
+        pbLogList.innerHTML = `<div class="pb-empty-log">No task profits recorded yet. Click 'Start matching' to begin!</div>`;
+      }
+    }
+
     const deskBal = document.getElementById('desktop-header-balance');
     if (deskBal) deskBal.textContent = parseFloat(data.balance).toFixed(2);
     const deskUser = document.getElementById('desktop-header-username');
     if (deskUser && state.user) deskUser.textContent = state.user.username;
   }
 }
+
+// Toggle Profit Details Breakdown Box
+document.getElementById('btn-toggle-profit-breakdown')?.addEventListener('click', () => {
+  const card = document.getElementById('profit-breakdown-card');
+  const chevron = document.getElementById('profit-chevron');
+  if (card) {
+    const isHidden = card.style.display === 'none';
+    card.style.display = isHidden ? 'block' : 'none';
+    if (chevron) {
+      chevron.style.transform = isHidden ? 'rotate(180deg)' : 'rotate(0deg)';
+    }
+  }
+});
 
 // "Start Matching" Handler
 el.btnStartMatching.addEventListener('click', async () => {
@@ -554,6 +634,7 @@ el.btnStartTrading.addEventListener('click', async () => {
       showSuccessToast(() => {
         el.userBalanceVal.textContent = parseFloat(data.new_balance).toFixed(2);
         el.completedTasksVal.textContent = data.completed_tasks;
+        loadTradeStatus();
       });
     } else {
       alert(data.message || 'Transaction could not be completed.');
@@ -867,6 +948,11 @@ async function loadUserProfile() {
     el.profileInviteCode.textContent = data.user.invite_code;
     el.profileBalance.textContent = parseFloat(data.user.balance).toFixed(2);
     el.profileFrozen.textContent = parseFloat(data.user.frozen_balance).toFixed(2);
+
+    const personalBen = document.getElementById('personal-today-benefits');
+    if (personalBen) {
+      personalBen.textContent = parseFloat(data.user.cycle_profit || 0).toFixed(2);
+    }
 
     const deskBal = document.getElementById('desktop-header-balance');
     if (deskBal) deskBal.textContent = parseFloat(data.user.balance).toFixed(2);

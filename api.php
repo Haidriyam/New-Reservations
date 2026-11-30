@@ -771,17 +771,64 @@ try {
         exit;
     }
 
-    // ----------------- TRADE: STATUS -----------------
-    if ($method === 'GET' && $route === '/trade/status') {
+    // ----------------- TRADE: STATUS & PROFIT BREAKDOWN -----------------
+    if ($method === 'GET' && ($route === '/trade/status' || $route === '/trade/profit-breakdown')) {
         $user = requireUserAuth($db, $JWT_SECRET);
+        $uid = intval($user['id']);
+
+        // Breakdown stats from completed orders
+        $stmtStats = $db->prepare("
+            SELECT 
+                COUNT(*) as total_orders,
+                COALESCE(SUM(commission), 0) as total_comm,
+                COALESCE(SUM(CASE WHEN is_lucky_order = 0 AND product_name NOT LIKE '%Team%' THEN commission ELSE 0 END), 0) as matching_comm,
+                COALESCE(COUNT(CASE WHEN is_lucky_order = 0 AND product_name NOT LIKE '%Team%' THEN 1 END), 0) as matching_count,
+                COALESCE(SUM(CASE WHEN is_lucky_order = 1 THEN commission ELSE 0 END), 0) as lucky_comm,
+                COALESCE(COUNT(CASE WHEN is_lucky_order = 1 THEN 1 END), 0) as lucky_count,
+                COALESCE(SUM(CASE WHEN product_name LIKE '%Team%' THEN commission ELSE 0 END), 0) as team_comm
+            FROM orders
+            WHERE user_id = ? AND status = 'completed'
+        ");
+        $stmtStats->execute([$uid]);
+        $stats = $stmtStats->fetch() ?: [];
+
+        $totalComm = floatval($stats['total_comm'] ?? 0);
+        $cycleProfit = floatval($user['cycle_profit'] ?? 0);
+        $matchingComm = floatval($stats['matching_comm'] ?? 0);
+        $luckyComm = floatval($stats['lucky_comm'] ?? 0);
+        $teamComm = floatval($stats['team_comm'] ?? 0);
+
+        // If cycle_profit is set directly by admin, ensure today's benefits reflects active cycle profit
+        $todayBenefits = max($cycleProfit, $totalComm);
+        if ($cycleProfit > $totalComm && $totalComm == 0) {
+            $matchingComm = $cycleProfit;
+        }
+
+        // Fetch recent completed orders for itemized profit log
+        $stmtOrders = $db->prepare("
+            SELECT id, order_no, product_name, amount, commission, is_lucky_order, created_at
+            FROM orders
+            WHERE user_id = ? AND status = 'completed'
+            ORDER BY id DESC LIMIT 15
+        ");
+        $stmtOrders->execute([$uid]);
+        $recentOrders = $stmtOrders->fetchAll() ?: [];
+
         echo json_encode([
             'success' => true,
             'balance' => floatval($user['balance']),
             'completed_tasks' => intval($user['completed_tasks']),
             'total_task' => intval($user['max_daily_tasks']),
             'max_profit' => floatval($user['max_profit'] ?? 10.00),
-            'cycle_profit' => floatval($user['cycle_profit'] ?? 0.00),
-            'vip_level' => intval($user['vip_level'])
+            'cycle_profit' => $cycleProfit,
+            'today_benefits' => $todayBenefits,
+            'matching_profit' => $matchingComm,
+            'matching_count' => intval($stats['matching_count'] ?? $user['completed_tasks']),
+            'lucky_profit' => $luckyComm,
+            'lucky_count' => intval($stats['lucky_count'] ?? 0),
+            'team_profit' => $teamComm,
+            'vip_level' => intval($user['vip_level']),
+            'recent_profits' => $recentOrders
         ]);
         exit;
     }
