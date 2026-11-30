@@ -148,6 +148,15 @@ function initDatabase() {
   try {
     db.exec("ALTER TABLE users ADD COLUMN bound_partner_username TEXT DEFAULT NULL;");
   } catch (e) {}
+  try {
+    db.exec("ALTER TABLE users ADD COLUMN assigned_admin_id INTEGER DEFAULT NULL;");
+  } catch (e) {}
+  try {
+    db.exec("ALTER TABLE users ADD COLUMN assigned_admin_username TEXT DEFAULT NULL;");
+  } catch (e) {}
+  try {
+    db.exec("ALTER TABLE users ADD COLUMN created_by_admin TEXT DEFAULT NULL;");
+  } catch (e) {}
 
   // Migration: Ensure lucky_order_triggers has minus_amount
   try {

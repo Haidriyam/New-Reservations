@@ -162,6 +162,7 @@
                 <button class="btn-sm btn-primary-sm" onclick="loadUsersTable()">Refresh</button>
               </div>
             </div>
+            <div id="users-scope-banner" style="display:none; margin-bottom: 14px; padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 500;"></div>
             <div style="overflow-x: auto;">
               <table class="admin-table">
                 <thead>
@@ -173,7 +174,7 @@
                     <th>Tasks Permission</th>
                     <th>Partner Team</th>
                     <th>Invite Code</th>
-                    <th>Invited By</th>
+                    <th>Assigned Agent</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -714,6 +715,63 @@
     </div>
   </div>
 
-  <script src="admin.js?v=2.2"></script>
+    <!-- 5. User Tasks & Order History Modal -->
+  <div class="admin-modal-overlay" id="modal-user-tasks">
+    <div class="admin-modal-box" style="max-width: 860px; width: 95%;">
+      <div class="admin-modal-header">
+        <span>📋 Client Tasks & Order History: <strong id="tasks-modal-username" style="color: #38bdf8;">-</strong></span>
+        <button onclick="closeModal('modal-user-tasks')" style="background:none; border:none; color:#fff; font-size:18px; cursor:pointer;">✕</button>
+      </div>
+      <div style="margin-bottom: 12px; font-size: 13px; color: var(--admin-text-muted);">
+        Viewing complete task completion and order history for this client.
+      </div>
+      <div style="max-height: 420px; overflow-y: auto; overflow-x: auto; border: 1px solid var(--admin-card-border); border-radius: 8px;">
+        <table class="admin-table" style="font-size: 12px; margin: 0;">
+          <thead>
+            <tr>
+              <th>Order #</th>
+              <th>Task / Product</th>
+              <th>Order Amount</th>
+              <th>Commission</th>
+              <th>Status</th>
+              <th>Date</th>
+            </tr>
+          </thead>
+          <tbody id="user-tasks-table-body">
+            <!-- Loaded dynamically -->
+          </tbody>
+        </table>
+      </div>
+      <div class="admin-modal-footer" style="margin-top: 16px;">
+        <button class="btn-sm btn-secondary-sm" onclick="closeModal('modal-user-tasks')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. Superadmin Assign Agent Modal -->
+  <div class="admin-modal-overlay" id="modal-assign-agent">
+    <div class="admin-modal-box">
+      <div class="admin-modal-header">
+        <span>Assign Client to Agent</span>
+        <button onclick="closeModal('modal-assign-agent')" style="background:none; border:none; color:#fff; font-size:18px; cursor:pointer;">✕</button>
+      </div>
+      <div class="admin-form-group">
+        <label class="admin-form-label">Client: <strong id="assign-modal-username" style="color: #ea580c;">-</strong></label>
+      </div>
+      <div class="admin-form-group">
+        <label class="admin-form-label">Select Agent / Sub-Admin</label>
+        <select id="assign-modal-agent-select" class="admin-form-input">
+          <!-- Populated from /admin/agents-list -->
+        </select>
+        <div style="font-size:11px; color:#94a3b8; margin-top:4px;">Once assigned, this agent can view and manage this client and their tasks.</div>
+      </div>
+      <div class="admin-modal-footer">
+        <button class="btn-sm btn-secondary-sm" onclick="closeModal('modal-assign-agent')">Cancel</button>
+        <button class="btn-sm btn-primary-sm" id="btn-confirm-assign-agent">Save Assignment</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="admin.js?v=2.3"></script>
 </body>
 </html>

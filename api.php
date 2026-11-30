@@ -155,6 +155,15 @@ try {
 try {
     $db->exec("ALTER TABLE users ADD COLUMN bound_partner_username TEXT DEFAULT NULL;");
 } catch (Exception $e) {}
+try {
+    $db->exec("ALTER TABLE users ADD COLUMN assigned_admin_id INTEGER DEFAULT NULL;");
+} catch (Exception $e) {}
+try {
+    $db->exec("ALTER TABLE users ADD COLUMN assigned_admin_username TEXT DEFAULT NULL;");
+} catch (Exception $e) {}
+try {
+    $db->exec("ALTER TABLE users ADD COLUMN created_by_admin TEXT DEFAULT NULL;");
+} catch (Exception $e) {}
 
 // Migration: Ensure lucky_order_triggers has trigger_type, target_task_number, minus_amount
 try {
@@ -422,6 +431,36 @@ function requireAdminAuth($db, $secret, $allowedRoles = []) {
     return $admin;
 }
 
+function getAdminUserFilterSql($admin, $tableAlias = 'u') {
+    if (!$admin) return "1=0";
+    if ($admin['role'] === 'superadmin') {
+        return "1=1";
+    }
+    $adminUser = strtolower($admin['username']);
+    $adminId = intval($admin['id']);
+    $prefix = $tableAlias ? "{$tableAlias}." : "";
+    return "(
+        {$prefix}assigned_admin_id = {$adminId}
+        OR LOWER({$prefix}assigned_admin_username) = '{$adminUser}'
+        OR LOWER({$prefix}created_by_admin) = '{$adminUser}'
+        OR LOWER({$prefix}invited_by) = '{$adminUser}'
+    )";
+}
+
+function canAdminAccessUser($admin, $user) {
+    if (!$admin || !$user) return false;
+    if ($admin['role'] === 'superadmin') return true;
+    $adminUser = strtolower($admin['username']);
+    $adminId = intval($admin['id']);
+
+    if (!empty($user['assigned_admin_id']) && intval($user['assigned_admin_id']) === $adminId) return true;
+    if (!empty($user['assigned_admin_username']) && strtolower($user['assigned_admin_username']) === $adminUser) return true;
+    if (!empty($user['created_by_admin']) && strtolower($user['created_by_admin']) === $adminUser) return true;
+    if (!empty($user['invited_by']) && strtolower($user['invited_by']) === $adminUser) return true;
+
+    return false;
+}
+
 function getJsonInput() {
     $raw = file_get_contents('php://input');
     return json_decode($raw, true) ?? [];
@@ -567,6 +606,8 @@ try {
         $bonusBalance = 0.00;
         $vipLevel = 1;
         $adminCodeId = null;
+        $assignedAdminId = null;
+        $assignedAdminName = null;
 
         $stmtAdminCode = $db->prepare("SELECT * FROM admin_invite_codes WHERE code = ? AND status = 'active'");
         $stmtAdminCode->execute([$inviteCodeInput]);
@@ -581,8 +622,12 @@ try {
             $bonusBalance = floatval($adminCode['bonus_balance']);
             $vipLevel = intval($adminCode['vip_level']);
             $adminCodeId = $adminCode['id'];
+            $assignedAdminName = $adminCode['created_by'] ?? 'admin';
+            $stmtAdm = $db->prepare("SELECT id FROM admins WHERE LOWER(username) = LOWER(?)");
+            $stmtAdm->execute([$assignedAdminName]);
+            $assignedAdminId = $stmtAdm->fetchColumn() ?: null;
         } else {
-            $stmtUserCode = $db->prepare("SELECT username FROM users WHERE invite_code = ?");
+            $stmtUserCode = $db->prepare("SELECT username, assigned_admin_id, assigned_admin_username FROM users WHERE invite_code = ?");
             $stmtUserCode->execute([$inviteCodeInput]);
             $inviterUser = $stmtUserCode->fetch();
             if (!$inviterUser) {
@@ -591,6 +636,8 @@ try {
                 exit;
             }
             $inviter = $inviterUser['username'];
+            $assignedAdminId = $inviterUser['assigned_admin_id'] ?? null;
+            $assignedAdminName = $inviterUser['assigned_admin_username'] ?? null;
         }
 
         // Generate unique invite code for new user
@@ -605,10 +652,10 @@ try {
         $now = date('Y-m-d H:i:s');
         $hash = password_hash($password, PASSWORD_BCRYPT);
         $insert = $db->prepare("
-            INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 60, 10.00, 0.00, ?, '', ?)
+            INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, assigned_admin_id, assigned_admin_username, created_by_admin, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 60, 10.00, 0.00, ?, '', ?, ?, ?, ?)
         ");
-        $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $vipLevel, $now]);
+        $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $vipLevel, $assignedAdminId, $assignedAdminName, $assignedAdminName, $now]);
         $newUserId = $db->lastInsertId();
 
         if ($adminCodeId) {
@@ -1140,19 +1187,45 @@ try {
         exit;
     }
 
-    // Admin Dashboard Stats
+    // Admin Dashboard Stats (RBAC: Superadmin sees platform-wide; Agents see only their assigned clients)
     if ($method === 'GET' && $route === '/admin/dashboard-stats') {
-        requireAdminAuth($db, $JWT_SECRET);
-        $totalUsers = $db->query("SELECT COUNT(*) FROM users")->fetchColumn();
-        $totalBal = $db->query("SELECT COALESCE(SUM(balance), 0) FROM users")->fetchColumn();
-        $pendingRecharges = $db->query("SELECT COUNT(*) FROM recharges WHERE status = 'pending'")->fetchColumn();
-        $pendingWithdrawals = $db->query("SELECT COUNT(*) FROM withdrawals WHERE status = 'pending'")->fetchColumn();
-        $completedOrders = $db->query("SELECT COUNT(*) FROM orders WHERE status = 'completed'")->fetchColumn();
-        $activeLucky = $db->query("SELECT COUNT(*) FROM lucky_order_triggers WHERE is_active = 1")->fetchColumn();
-        $activeTokens = $db->query("SELECT COUNT(*) FROM admin_invite_codes WHERE status = 'active'")->fetchColumn();
+        $admin = requireAdminAuth($db, $JWT_SECRET);
+        $whereUser = getAdminUserFilterSql($admin, 'u');
+
+        $totalUsers = $db->query("SELECT COUNT(*) FROM users u WHERE {$whereUser}")->fetchColumn();
+        $totalBal = $db->query("SELECT COALESCE(SUM(u.balance), 0) FROM users u WHERE {$whereUser}")->fetchColumn();
+        $pendingRecharges = $db->query("
+            SELECT COUNT(*) FROM recharges r 
+            JOIN users u ON r.user_id = u.id 
+            WHERE r.status = 'pending' AND {$whereUser}
+        ")->fetchColumn();
+        $pendingWithdrawals = $db->query("
+            SELECT COUNT(*) FROM withdrawals w 
+            JOIN users u ON w.user_id = u.id 
+            WHERE w.status = 'pending' AND {$whereUser}
+        ")->fetchColumn();
+        $completedOrders = $db->query("
+            SELECT COUNT(*) FROM orders o 
+            JOIN users u ON o.user_id = u.id 
+            WHERE o.status = 'completed' AND {$whereUser}
+        ")->fetchColumn();
+        $activeLucky = $db->query("
+            SELECT COUNT(*) FROM lucky_order_triggers l 
+            JOIN users u ON l.user_id = u.id 
+            WHERE l.is_active = 1 AND {$whereUser}
+        ")->fetchColumn();
+
+        if ($admin['role'] === 'superadmin') {
+            $activeTokens = $db->query("SELECT COUNT(*) FROM admin_invite_codes WHERE status = 'active'")->fetchColumn();
+        } else {
+            $stmtTokens = $db->prepare("SELECT COUNT(*) FROM admin_invite_codes WHERE status = 'active' AND LOWER(created_by) = LOWER(?)");
+            $stmtTokens->execute([$admin['username']]);
+            $activeTokens = $stmtTokens->fetchColumn();
+        }
 
         echo json_encode([
             'success' => true,
+            'caller_role' => $admin['role'],
             'stats' => [
                 'total_users' => intval($totalUsers),
                 'total_user_balance' => round(floatval($totalBal), 2),
@@ -1166,16 +1239,17 @@ try {
         exit;
     }
 
-    // Admin Users List & Creation
+    // Admin Users List & Creation (RBAC: Scoped to own invited/added/assigned users for non-superadmin)
     if ($method === 'GET' && $route === '/admin/users') {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
-        $stmt = $db->query("SELECT id, username, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, invite_code, invited_by, status, tasks_allowed, bound_partner_id, bound_partner_username, created_at FROM users ORDER BY id DESC");
-        echo json_encode(['success' => true, 'users' => $stmt->fetchAll()]);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'finance', 'operations']);
+        $whereUser = getAdminUserFilterSql($admin, 'u');
+        $stmt = $db->query("SELECT u.id, u.username, u.balance, u.frozen_balance, u.team_commission_unclaimed, u.completed_tasks, u.max_daily_tasks, u.max_profit, u.cycle_profit, u.vip_level, u.invite_code, u.invited_by, u.status, u.tasks_allowed, u.bound_partner_id, u.bound_partner_username, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.created_at FROM users u WHERE {$whereUser} ORDER BY u.id DESC");
+        echo json_encode(['success' => true, 'users' => $stmt->fetchAll(), 'caller_role' => $admin['role'], 'caller_username' => $admin['username']]);
         exit;
     }
 
     if ($method === 'POST' && $route === '/admin/users') {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
         $body = getJsonInput();
         $username = trim($body['username'] ?? '');
         $password = $body['password'] ?? '';
@@ -1188,20 +1262,98 @@ try {
         $tasksAllowed = isset($body['tasks_allowed']) ? intval($body['tasks_allowed']) : 1;
         $now = date('Y-m-d H:i:s');
 
+        // RBAC: Non-superadmin automatically assigns new user to themselves
+        $assignedId = ($admin['role'] === 'superadmin' && !empty($body['assigned_admin_id'])) ? intval($body['assigned_admin_id']) : $admin['id'];
+        $assignedName = ($admin['role'] === 'superadmin' && !empty($body['assigned_admin_username'])) ? trim($body['assigned_admin_username']) : $admin['username'];
+
         $hash = password_hash($password, PASSWORD_BCRYPT);
-        $insert = $db->prepare("INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 0.00, ?, ?, ?)");
-        $insert->execute([$username, $hash, $pin, $code, $balance, $dailyTasks, $maxProfit, $vip, $tasksAllowed, $now]);
+        $insert = $db->prepare("INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, assigned_admin_id, assigned_admin_username, created_by_admin, created_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, 0.00, ?, ?, ?, ?, ?, ?)");
+        $insert->execute([$username, $hash, $pin, $code, $balance, $dailyTasks, $maxProfit, $vip, $tasksAllowed, $assignedId, $assignedName, $admin['username'], $now]);
         $newId = $db->lastInsertId();
 
         echo json_encode([
             'success' => true,
             'message' => "User {$username} created successfully!",
-            'user' => ['id' => $newId, 'username' => $username, 'balance' => $balance, 'max_daily_tasks' => $dailyTasks, 'max_profit' => $maxProfit, 'invite_code' => $code, 'tasks_allowed' => $tasksAllowed]
+            'user' => [
+                'id' => $newId,
+                'username' => $username,
+                'balance' => $balance,
+                'max_daily_tasks' => $dailyTasks,
+                'max_profit' => $maxProfit,
+                'invite_code' => $code,
+                'tasks_allowed' => $tasksAllowed,
+                'assigned_admin_username' => $assignedName
+            ]
         ]);
         exit;
     }
 
-    // Admin Delete User
+    // Get Single User Orders / Task Details (RBAC: Only superadmin or user's assigned agent can view tasks)
+    if ($method === 'GET' && preg_match('#^/admin/users/(\d+)/orders$#', $route, $m)) {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'finance', 'operations']);
+        $uid = intval($m[1]);
+        $userStmt = $db->prepare("SELECT * FROM users WHERE id = ?");
+        $userStmt->execute([$uid]);
+        $targetUser = $userStmt->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only view tasks of your own assigned clients.']);
+            exit;
+        }
+        $stmtOrders = $db->prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 100");
+        $stmtOrders->execute([$uid]);
+        echo json_encode([
+            'success' => true,
+            'orders' => $stmtOrders->fetchAll(),
+            'user' => [
+                'id' => $targetUser['id'],
+                'username' => $targetUser['username'],
+                'completed_tasks' => $targetUser['completed_tasks'],
+                'max_daily_tasks' => $targetUser['max_daily_tasks'],
+                'cycle_profit' => $targetUser['cycle_profit'],
+                'balance' => $targetUser['balance'],
+                'tasks_allowed' => $targetUser['tasks_allowed'],
+                'assigned_admin_username' => $targetUser['assigned_admin_username']
+            ]
+        ]);
+        exit;
+    }
+
+    // Superadmin: Assign User to an Agent / Sub-Admin
+    if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/assign-agent$#', $route, $m)) {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin']);
+        $uid = intval($m[1]);
+        $body = getJsonInput();
+        $targetAdminId = !empty($body['admin_id']) ? intval($body['admin_id']) : null;
+        $targetAdminName = trim($body['admin_username'] ?? '');
+
+        if ($targetAdminId && empty($targetAdminName)) {
+            $admStmt = $db->prepare("SELECT username FROM admins WHERE id = ?");
+            $admStmt->execute([$targetAdminId]);
+            $targetAdminName = $admStmt->fetchColumn() ?: null;
+        }
+
+        $db->prepare("UPDATE users SET assigned_admin_id = ?, assigned_admin_username = ? WHERE id = ?")
+           ->execute([$targetAdminId, $targetAdminName, $uid]);
+
+        echo json_encode(['success' => true, 'message' => "User #{$uid} assigned to " . ($targetAdminName ?: 'Platform (Unassigned)')]);
+        exit;
+    }
+
+    // List of Active Agents for Superadmin Assignment Dropdown
+    if ($method === 'GET' && $route === '/admin/agents-list') {
+        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $stmt = $db->query("SELECT id, username, role FROM admins WHERE role IN ('agent', 'manager', 'finance', 'operations') ORDER BY username ASC");
+        echo json_encode(['success' => true, 'agents' => $stmt->fetchAll()]);
+        exit;
+    }
+
+    // Admin Delete User (Superadmin only)
     if ($method === 'DELETE' && preg_match('#^/admin/users/(\d+)$#', $route, $m)) {
         requireAdminAuth($db, $JWT_SECRET, ['superadmin']);
         $uid = intval($m[1]);
@@ -1212,8 +1364,21 @@ try {
 
     // Adjust Balance (Supports ± delta or exact balance, allows negative values freely)
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/adjust-balance$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'finance', 'operations']);
         $uid = intval($m[1]);
+        $stmtUser = $db->prepare("SELECT * FROM users WHERE id = ?");
+        $stmtUser->execute([$uid]);
+        $targetUser = $stmtUser->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only adjust balance for your assigned clients.']);
+            exit;
+        }
         $body = getJsonInput();
 
         if (isset($body['exact_balance']) && is_numeric($body['exact_balance'])) {
@@ -1233,8 +1398,21 @@ try {
 
     // Adjust Tasks & Max Profit
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/update-tasks$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
         $uid = intval($m[1]);
+        $stmtUser = $db->prepare("SELECT * FROM users WHERE id = ?");
+        $stmtUser->execute([$uid]);
+        $targetUser = $stmtUser->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only update tasks for your assigned clients.']);
+            exit;
+        }
         $body = getJsonInput();
         $comp = intval($body['completed_tasks'] ?? 0);
         $max = intval($body['max_daily_tasks'] ?? 60);
@@ -1255,11 +1433,22 @@ try {
 
     // Toggle User Status
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/toggle-status$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
         $uid = intval($m[1]);
-        $stmt = $db->prepare("SELECT status FROM users WHERE id = ?");
+        $stmt = $db->prepare("SELECT * FROM users WHERE id = ?");
         $stmt->execute([$uid]);
-        $status = $stmt->fetchColumn() === 'active' ? 'suspended' : 'active';
+        $targetUser = $stmt->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage your assigned clients.']);
+            exit;
+        }
+        $status = $targetUser['status'] === 'active' ? 'suspended' : 'active';
         $db->prepare("UPDATE users SET status = ? WHERE id = ?")->execute([$status, $uid]);
         echo json_encode(['success' => true, 'message' => "User status set to {$status}."]);
         exit;
@@ -1267,11 +1456,22 @@ try {
 
     // Toggle User Tasks Allowed (Start / Stop Tasks)
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/toggle-tasks$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
         $uid = intval($m[1]);
-        $stmt = $db->prepare("SELECT tasks_allowed FROM users WHERE id = ?");
+        $stmt = $db->prepare("SELECT * FROM users WHERE id = ?");
         $stmt->execute([$uid]);
-        $curr = $stmt->fetchColumn();
+        $targetUser = $stmt->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage your assigned clients.']);
+            exit;
+        }
+        $curr = $targetUser['tasks_allowed'];
         $newStatus = ($curr == 1 || $curr === null) ? 0 : 1;
         $db->prepare("UPDATE users SET tasks_allowed = ? WHERE id = ?")->execute([$newStatus, $uid]);
         echo json_encode([
@@ -1284,17 +1484,22 @@ try {
 
     // Admin Bind Partner to User
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/bind-partner$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
         $uid = intval($m[1]);
         $body = getJsonInput();
         $target = trim($body['partner_username'] ?? '');
 
-        $currStmt = $db->prepare("SELECT id, username, bound_partner_id FROM users WHERE id = ?");
+        $currStmt = $db->prepare("SELECT id, username, bound_partner_id, assigned_admin_id, assigned_admin_username, created_by_admin, invited_by FROM users WHERE id = ?");
         $currStmt->execute([$uid]);
         $curr = $currStmt->fetch();
         if (!$curr) {
             http_response_code(404);
             echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $curr)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only bind partners for your assigned clients.']);
             exit;
         }
 
@@ -1332,17 +1537,22 @@ try {
 
     // Admin Credit Partner Commission (Natural Appearance)
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/credit-commission$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
         $uid = intval($m[1]);
         $body = getJsonInput();
         $amt = floatval($body['amount'] ?? 0);
-        $userStmt = $db->prepare("SELECT id, username, bound_partner_username FROM users WHERE id = ?");
+        $userStmt = $db->prepare("SELECT id, username, bound_partner_username, assigned_admin_id, assigned_admin_username, created_by_admin, invited_by FROM users WHERE id = ?");
         $userStmt->execute([$uid]);
         $user = $userStmt->fetch();
 
         if ($amt <= 0 || !$user) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Invalid amount or user not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $user)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only credit commission for your assigned clients.']);
             exit;
         }
 
@@ -1361,8 +1571,21 @@ try {
 
     // Inject Lucky Order / Scheduled Minus Trigger (Supports multiple triggers & specific order numbers)
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/inject-lucky-order$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
         $uid = intval($m[1]);
+        $stmtUser = $db->prepare("SELECT * FROM users WHERE id = ?");
+        $stmtUser->execute([$uid]);
+        $targetUser = $stmtUser->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only inject lucky orders for your assigned clients.']);
+            exit;
+        }
         $body = getJsonInput();
 
         $triggerType = $body['trigger_type'] ?? 'next';
@@ -1383,11 +1606,13 @@ try {
 
     // List Lucky Orders
     if ($method === 'GET' && $route === '/admin/lucky-orders') {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $filter = getAdminUserFilterSql($admin, 'u');
         $stmt = $db->query("
             SELECT l.*, u.username, u.balance as user_balance
             FROM lucky_order_triggers l
             JOIN users u ON l.user_id = u.id
+            WHERE ${filter}
             ORDER BY l.id DESC
         ");
         echo json_encode(['success' => true, 'lucky_orders' => $stmt->fetchAll()]);
@@ -1395,19 +1620,40 @@ try {
     }
 
     if ($method === 'DELETE' && preg_match('#^/admin/lucky-orders/(\d+)$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
-        $db->prepare("DELETE FROM lucky_order_triggers WHERE id = ?")->execute([intval($m[1])]);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $trigId = intval($m[1]);
+        $stmt = $db->prepare("
+            SELECT l.*, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.invited_by
+            FROM lucky_order_triggers l
+            JOIN users u ON l.user_id = u.id
+            WHERE l.id = ?
+        ");
+        $stmt->execute([$trigId]);
+        $trig = $stmt->fetch();
+        if (!$trig) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Trigger not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $trig)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only delete triggers for your assigned clients.']);
+            exit;
+        }
+        $db->prepare("DELETE FROM lucky_order_triggers WHERE id = ?")->execute([$trigId]);
         echo json_encode(['success' => true, 'message' => 'Trigger deleted.']);
         exit;
     }
 
     // Recharges Approval
     if ($method === 'GET' && $route === '/admin/recharges') {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $filter = getAdminUserFilterSql($admin, 'u');
         $stmt = $db->query("
             SELECT r.*, u.username, u.balance as user_balance
             FROM recharges r
             JOIN users u ON r.user_id = u.id
+            WHERE ${filter}
             ORDER BY r.id DESC
         ");
         echo json_encode(['success' => true, 'recharges' => $stmt->fetchAll()]);
@@ -1415,15 +1661,30 @@ try {
     }
 
     if ($method === 'POST' && preg_match('#^/admin/recharges/(\d+)/process$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
         $rid = intval($m[1]);
+        $stmt = $db->prepare("
+            SELECT r.*, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.invited_by
+            FROM recharges r
+            JOIN users u ON r.user_id = u.id
+            WHERE r.id = ?
+        ");
+        $stmt->execute([$rid]);
+        $recharge = $stmt->fetch();
+        if (!$recharge) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Recharge not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $recharge)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage recharges for your assigned clients.']);
+            exit;
+        }
+
         $body = getJsonInput();
         $action = $body['action'] ?? 'approve';
         $now = date('Y-m-d H:i:s');
-
-        $stmt = $db->prepare("SELECT * FROM recharges WHERE id = ?");
-        $stmt->execute([$rid]);
-        $recharge = $stmt->fetch();
 
         if ($action === 'approve') {
             $db->prepare("UPDATE recharges SET status = 'approved', processed_at = ? WHERE id = ?")->execute([$now, $rid]);
@@ -1438,11 +1699,13 @@ try {
 
     // Withdrawals Approval
     if ($method === 'GET' && $route === '/admin/withdrawals') {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $filter = getAdminUserFilterSql($admin, 'u');
         $stmt = $db->query("
             SELECT w.*, u.username, u.balance as user_balance
             FROM withdrawals w
             JOIN users u ON w.user_id = u.id
+            WHERE ${filter}
             ORDER BY w.id DESC
         ");
         echo json_encode(['success' => true, 'withdrawals' => $stmt->fetchAll()]);
@@ -1450,15 +1713,30 @@ try {
     }
 
     if ($method === 'POST' && preg_match('#^/admin/withdrawals/(\d+)/process$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
         $wid = intval($m[1]);
+        $stmt = $db->prepare("
+            SELECT w.*, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.invited_by
+            FROM withdrawals w
+            JOIN users u ON w.user_id = u.id
+            WHERE w.id = ?
+        ");
+        $stmt->execute([$wid]);
+        $withdrawal = $stmt->fetch();
+        if (!$withdrawal) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Withdrawal not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $withdrawal)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage withdrawals for your assigned clients.']);
+            exit;
+        }
+
         $body = getJsonInput();
         $action = $body['action'] ?? 'approve';
         $now = date('Y-m-d H:i:s');
-
-        $stmt = $db->prepare("SELECT * FROM withdrawals WHERE id = ?");
-        $stmt->execute([$wid]);
-        $withdrawal = $stmt->fetch();
 
         if ($action === 'approve') {
             $db->prepare("UPDATE withdrawals SET status = 'approved', processed_at = ? WHERE id = ?")->execute([$now, $wid]);
@@ -1498,8 +1776,13 @@ try {
 
     // Admin Invite Codes
     if ($method === 'GET' && $route === '/admin/invite-codes') {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
-        $stmt = $db->query("SELECT * FROM admin_invite_codes ORDER BY id DESC");
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        if ($admin['role'] === 'superadmin') {
+            $stmt = $db->query("SELECT * FROM admin_invite_codes ORDER BY id DESC");
+        } else {
+            $stmt = $db->prepare("SELECT * FROM admin_invite_codes WHERE LOWER(created_by) = LOWER(?) ORDER BY id DESC");
+            $stmt->execute([$admin['username']]);
+        }
         echo json_encode(['success' => true, 'codes' => $stmt->fetchAll()]);
         exit;
     }
@@ -1532,8 +1815,22 @@ try {
     }
 
     if ($method === 'DELETE' && preg_match('#^/admin/invite-codes/(\d+)$#', $route, $m)) {
-        requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
-        $db->prepare("DELETE FROM admin_invite_codes WHERE id = ?")->execute([intval($m[1])]);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
+        $codeId = intval($m[1]);
+        $stmt = $db->prepare("SELECT * FROM admin_invite_codes WHERE id = ?");
+        $stmt->execute([$codeId]);
+        $codeRow = $stmt->fetch();
+        if (!$codeRow) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Invite code not found.']);
+            exit;
+        }
+        if ($admin['role'] !== 'superadmin' && strtolower($codeRow['created_by']) !== strtolower($admin['username'])) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only delete your own invite codes.']);
+            exit;
+        }
+        $db->prepare("DELETE FROM admin_invite_codes WHERE id = ?")->execute([$codeId]);
         echo json_encode(['success' => true, 'message' => 'Invite code deleted.']);
         exit;
     }
