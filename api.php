@@ -156,6 +156,9 @@ try {
     $db->exec("ALTER TABLE users ADD COLUMN bound_partner_username TEXT DEFAULT NULL;");
 } catch (Exception $e) {}
 try {
+    $db->exec("ALTER TABLE users ADD COLUMN partner_bound_at TEXT DEFAULT NULL;");
+} catch (Exception $e) {}
+try {
     $db->exec("ALTER TABLE users ADD COLUMN assigned_admin_id INTEGER DEFAULT NULL;");
 } catch (Exception $e) {}
 try {
@@ -670,6 +673,12 @@ try {
         $body = getJsonInput();
         $target = trim($body['partner_username'] ?? $body['partner_code'] ?? '');
 
+        if (!empty($user['bound_partner_id'])) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => "Your account is already bound to {$user['bound_partner_username']}."]);
+            exit;
+        }
+
         if (empty($target)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Please enter partner username or invite code.']);
@@ -698,27 +707,45 @@ try {
             exit;
         }
 
+        $now = date('Y-m-d H:i:s');
         // Mutual 2-account link
-        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ? WHERE id = ?")
-           ->execute([$partner['id'], $partner['username'], $user['id']]);
-        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ? WHERE id = ?")
-           ->execute([$user['id'], $user['username'], $partner['id']]);
+        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?")
+           ->execute([$partner['id'], $partner['username'], $now, $user['id']]);
+        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?")
+           ->execute([$user['id'], $user['username'], $now, $partner['id']]);
 
         echo json_encode([
             'success' => true,
-            'message' => "Successfully bound with {$partner['username']}! You are now a 2-person team. When either account completes 60 tasks, 10% profit will be sent to the other.",
-            'partner_username' => $partner['username']
+            'message' => "Successfully bound with {$partner['username']}! Unlinking is only permitted within 24 hours of binding.",
+            'partner_username' => $partner['username'],
+            'partner_bound_at' => $now
         ]);
         exit;
     }
 
     if ($method === 'POST' && $route === '/user/unbind-partner') {
         $user = requireUserAuth($db, $JWT_SECRET);
-        if (!empty($user['bound_partner_id'])) {
-            $oldPartnerId = intval($user['bound_partner_id']);
-            $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL WHERE id = ?")->execute([$oldPartnerId]);
+        if (empty($user['bound_partner_id'])) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'No partner account is currently bound.']);
+            exit;
         }
-        $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL WHERE id = ?")->execute([$user['id']]);
+
+        $boundAt = $user['partner_bound_at'] ?? null;
+        $boundTs = $boundAt ? strtotime($boundAt) : false;
+        if (!$boundTs || (time() - $boundTs) >= 86400) {
+            http_response_code(403);
+            echo json_encode([
+                'success' => false,
+                'code' => 'UNBIND_LOCKED',
+                'message' => 'Partner unlink window (24 hours) has expired. Your partner link is locked; contact an administrator to modify.'
+            ]);
+            exit;
+        }
+
+        $oldPartnerId = intval($user['bound_partner_id']);
+        $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?")->execute([$oldPartnerId]);
+        $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?")->execute([$user['id']]);
         echo json_encode(['success' => true, 'message' => 'Partner account unbound successfully.']);
         exit;
     }
@@ -727,11 +754,17 @@ try {
         $user = requireUserAuth($db, $JWT_SECRET);
         $partnerName = $user['bound_partner_username'] ?? null;
         $unclaimed = floatval($user['team_commission_unclaimed'] ?? 0.00);
+        $boundAt = $user['partner_bound_at'] ?? null;
+        $boundTs = $boundAt ? strtotime($boundAt) : false;
+        $remaining = (!empty($partnerName) && $boundTs) ? max(0, 86400 - (time() - $boundTs)) : 0;
 
         echo json_encode([
             'success' => true,
             'is_bound' => !empty($partnerName),
             'partner_username' => $partnerName,
+            'partner_bound_at' => $boundAt,
+            'can_unbind' => $remaining > 0,
+            'unbind_remaining_seconds' => $remaining,
             'unclaimed_commission' => $unclaimed
         ]);
         exit;
@@ -1012,6 +1045,11 @@ try {
             ];
         }
 
+        $boundAt = $user['partner_bound_at'] ?? null;
+        $boundTs = $boundAt ? strtotime($boundAt) : false;
+        $isBound = !empty($user['bound_partner_username']);
+        $remaining = ($isBound && $boundTs) ? max(0, 86400 - (time() - $boundTs)) : 0;
+
         echo json_encode([
             'success' => true,
             'balance' => floatval($user['balance']),
@@ -1019,7 +1057,10 @@ try {
             'total_people' => count($team),
             'invite_code' => $user['invite_code'],
             'bound_partner' => $user['bound_partner_username'] ?? null,
-            'is_bound' => !empty($user['bound_partner_username']),
+            'is_bound' => $isBound,
+            'partner_bound_at' => $boundAt,
+            'can_unbind' => $remaining > 0,
+            'unbind_remaining_seconds' => $remaining,
             'team' => $team
         ]);
         exit;
@@ -1070,11 +1111,34 @@ try {
             exit;
         }
 
+        $proofPath = '';
+        if (!empty($_FILES['proof']) && $_FILES['proof']['error'] === UPLOAD_ERR_OK) {
+            $ext = strtolower(pathinfo($_FILES['proof']['name'], PATHINFO_EXTENSION));
+            if (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp']) && $_FILES['proof']['size'] <= 10 * 1024 * 1024) {
+                $uploadDir = __DIR__ . '/public/uploads';
+                if (!is_dir($uploadDir)) {
+                    @mkdir($uploadDir, 0755, true);
+                }
+                $filename = time() . '-' . random_int(100000, 999999) . '.' . $ext;
+                if (@move_uploaded_file($_FILES['proof']['tmp_name'], $uploadDir . '/' . $filename)) {
+                    $proofPath = '/uploads/' . $filename;
+                }
+            }
+        }
+
         $now = date('Y-m-d H:i:s');
-        $db->prepare("INSERT INTO recharges (user_id, amount, txid, status, created_at) VALUES (?, ?, ?, 'pending', ?)")
-           ->execute([$user['id'], $amount, $txid, $now]);
+        $db->prepare("INSERT INTO recharges (user_id, amount, txid, proof_image, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
+           ->execute([$user['id'], $amount, $txid, $proofPath, $now]);
 
         echo json_encode(['success' => true, 'message' => 'Deposit voucher submitted! Awaiting administrator confirmation.']);
+        exit;
+    }
+
+    if ($method === 'GET' && ($route === '/recharge/records' || $route === '/recharge/history')) {
+        $user = requireUserAuth($db, $JWT_SECRET);
+        $stmt = $db->prepare("SELECT id, amount, txid, proof_image, status, admin_notes, created_at, processed_at FROM recharges WHERE user_id = ? ORDER BY id DESC");
+        $stmt->execute([$user['id']]);
+        echo json_encode(['success' => true, 'records' => $stmt->fetchAll()]);
         exit;
     }
 
@@ -1150,11 +1214,20 @@ try {
         $newBal = round(floatval($user['balance']) - $amount, 2);
         $newFrozen = round(floatval($user['frozen_balance']) + $amount, 2);
 
-        $db->prepare("UPDATE users SET balance = ?, frozen_balance = ? WHERE id = ?")->execute([$newBal, $newFrozen, $user['id']]);
+        $savedAddr = !empty($user['trc20_address']) ? $user['trc20_address'] : $addr;
+        $db->prepare("UPDATE users SET balance = ?, frozen_balance = ?, trc20_address = ? WHERE id = ?")->execute([$newBal, $newFrozen, $savedAddr, $user['id']]);
         $db->prepare("INSERT INTO withdrawals (user_id, amount, trc20_address, actual_amount, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
            ->execute([$user['id'], $amount, $addr, $amount, $now]);
 
         echo json_encode(['success' => true, 'message' => "Withdrawal request for {$amount} USDT submitted successfully."]);
+        exit;
+    }
+
+    if ($method === 'GET' && ($route === '/withdraw/records' || $route === '/withdraw/history')) {
+        $user = requireUserAuth($db, $JWT_SECRET);
+        $stmt = $db->prepare("SELECT id, amount, trc20_address, fee, actual_amount, status, admin_notes, created_at, processed_at FROM withdrawals WHERE user_id = ? ORDER BY id DESC");
+        $stmt->execute([$user['id']]);
+        echo json_encode(['success' => true, 'records' => $stmt->fetchAll()]);
         exit;
     }
 
@@ -1509,9 +1582,9 @@ try {
         if (empty($target)) {
             // Unbind
             if (!empty($curr['bound_partner_id'])) {
-                $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL WHERE id = ?")->execute([$curr['bound_partner_id']]);
+                $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?")->execute([$curr['bound_partner_id']]);
             }
-            $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL WHERE id = ?")->execute([$uid]);
+            $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?")->execute([$uid]);
             echo json_encode(['success' => true, 'message' => "Partner unbound for {$curr['username']}."]);
             exit;
         }
@@ -1531,8 +1604,9 @@ try {
         }
 
         // Mutual bind
-        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ? WHERE id = ?")->execute([$p['id'], $p['username'], $uid]);
-        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ? WHERE id = ?")->execute([$uid, $curr['username'], $p['id']]);
+        $now = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?")->execute([$p['id'], $p['username'], $now, $uid]);
+        $db->prepare("UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?")->execute([$uid, $curr['username'], $now, $p['id']]);
 
         echo json_encode(['success' => true, 'message' => "Users {$curr['username']} and {$p['username']} successfully bound as a 2-person team!"]);
         exit;
@@ -1685,16 +1759,23 @@ try {
             exit;
         }
 
+        if ($recharge['status'] !== 'pending') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'This recharge request has already been processed.']);
+            exit;
+        }
+
         $body = getJsonInput();
         $action = $body['action'] ?? 'approve';
+        $notes = trim($body['notes'] ?? '');
         $now = date('Y-m-d H:i:s');
 
         if ($action === 'approve') {
-            $db->prepare("UPDATE recharges SET status = 'approved', processed_at = ? WHERE id = ?")->execute([$now, $rid]);
+            $db->prepare("UPDATE recharges SET status = 'approved', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Approved by admin', $now, $rid]);
             $db->prepare("UPDATE users SET balance = balance + ? WHERE id = ?")->execute([$recharge['amount'], $recharge['user_id']]);
             echo json_encode(['success' => true, 'message' => "Recharge approved! {$recharge['amount']} USDT credited to user."]);
         } else {
-            $db->prepare("UPDATE recharges SET status = 'rejected', processed_at = ? WHERE id = ?")->execute([$now, $rid]);
+            $db->prepare("UPDATE recharges SET status = 'rejected', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Rejected by admin', $now, $rid]);
             echo json_encode(['success' => true, 'message' => 'Recharge rejected.']);
         }
         exit;
@@ -1737,16 +1818,23 @@ try {
             exit;
         }
 
+        if ($withdrawal['status'] !== 'pending') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'This withdrawal request has already been processed.']);
+            exit;
+        }
+
         $body = getJsonInput();
         $action = $body['action'] ?? 'approve';
+        $notes = trim($body['notes'] ?? '');
         $now = date('Y-m-d H:i:s');
 
         if ($action === 'approve') {
-            $db->prepare("UPDATE withdrawals SET status = 'approved', processed_at = ? WHERE id = ?")->execute([$now, $wid]);
+            $db->prepare("UPDATE withdrawals SET status = 'approved', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Transfer sent', $now, $wid]);
             $db->prepare("UPDATE users SET frozen_balance = MAX(0, frozen_balance - ?) WHERE id = ?")->execute([$withdrawal['amount'], $withdrawal['user_id']]);
             echo json_encode(['success' => true, 'message' => 'Withdrawal approved. Funds marked sent.']);
         } else {
-            $db->prepare("UPDATE withdrawals SET status = 'rejected', processed_at = ? WHERE id = ?")->execute([$now, $wid]);
+            $db->prepare("UPDATE withdrawals SET status = 'rejected', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Rejected by admin', $now, $wid]);
             $db->prepare("UPDATE users SET balance = balance + ?, frozen_balance = MAX(0, frozen_balance - ?) WHERE id = ?")->execute([$withdrawal['amount'], $withdrawal['amount'], $withdrawal['user_id']]);
             echo json_encode(['success' => true, 'message' => 'Withdrawal rejected and balance refunded to user.']);
         }

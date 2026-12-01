@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Review Robot</title>
-  <link rel="stylesheet" href="style.css?v=2.5">
+  <link rel="stylesheet" href="style.css?v=2.6">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ea6c35'><path d='M21 16.5C21 16.88 20.79 17.21 20.47 17.38L12.57 21.82C12.41 21.91 12.23 21.96 12.05 21.96C11.87 21.96 11.69 21.91 11.53 21.82L3.63 17.38C3.31 17.21 3.1 16.88 3.1 16.5V7.5C3.1 7.12 3.31 6.79 3.63 6.62L11.53 2.18C11.85 2 12.25 2 12.57 2.18L20.47 6.62C20.79 6.79 21 7.12 21 7.5V16.5Z'/></svg>">
 </head>
 <body>
@@ -362,7 +362,8 @@
                 <div id="partner-active-box" class="partner-active-box" style="display:none;">
                   <div>Linked Partner: <strong id="partner-username-display" class="partner-username-highlight">-</strong></div>
                   <div class="partner-active-desc">When either partner completes their 60 tasks, 10% of their total cycle profit is automatically credited to the other partner!</div>
-                  <button type="button" id="btn-unbind-partner" class="btn-unbind-partner">Unlink Partner</button>
+                  <div id="partner-lock-note" class="partner-lock-note"></div>
+                  <button type="button" id="btn-unbind-partner" class="btn-unbind-partner" style="display:none;">Unlink Partner</button>
                 </div>
                 <div id="partner-bind-form" class="partner-bind-form">
                   <input type="text" id="input-bind-partner" class="partner-bind-input" placeholder="Partner username or invite code">
@@ -466,6 +467,16 @@
                   <input type="file" id="deposit-proof-file" accept="image/*" class="form-input" style="padding: 8px;">
                 </div>
                 <button class="btn-i-recharged" id="btn-i-recharged">I have recharged</button>
+              </div>
+
+              <div class="tx-history-card">
+                <div class="tx-history-header">
+                  <h4>My Deposit History</h4>
+                  <span class="tx-history-badge">Saved Records</span>
+                </div>
+                <div id="recharge-history-list" class="tx-history-list">
+                  <div class="tx-history-empty">No deposit records yet.</div>
+                </div>
               </div>
             </div>
 
@@ -627,51 +638,6 @@
               </div>
             </div>
 
-            <!-- 5.5 "Company Qualifications" Section (Official Certificates) -->
-            <div class="section-block">
-              <div class="section-header-row">
-                <h3 class="section-title">Company Qualifications</h3>
-                <span class="section-subtitle-badge">Official Certificates</span>
-              </div>
-              <div class="certificates-grid">
-                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-acra-incorporation-certificate.jpg" data-cert-title="ACRA Certificate of Incorporation" data-cert-meta="RAYSBOT PRIVATE LIMITED · UEN: 202231656D · Incorporated 07/09/2022 (Singapore)">
-                  <div class="certificate-thumb-wrap">
-                    <img src="images/raysbot-acra-incorporation-certificate.jpg" alt="ACRA Certificate Confirming Incorporation of Company - RAYSBOT PRIVATE LIMITED" loading="lazy">
-                    <span class="certificate-zoom-pill">View</span>
-                  </div>
-                  <div class="certificate-info">
-                    <span class="certificate-jurisdiction">Singapore · ACRA</span>
-                    <div class="certificate-name">ACRA Incorporation Certificate</div>
-                    <div class="certificate-meta">RAYSBOT PRIVATE LIMITED · UEN 202231656D</div>
-                  </div>
-                </div>
-
-                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-singapore-share-certificate.jpg" data-cert-title="Singapore Share Certificate" data-cert-meta="RAYSBOT PRIVATE LIMITED · Reg No: 202231656D · 100,000,000 Ordinary Shares (SGD 1.00)">
-                  <div class="certificate-thumb-wrap">
-                    <img src="images/raysbot-singapore-share-certificate.jpg" alt="Singapore Share Certificate - RAYSBOT PRIVATE LIMITED" loading="lazy">
-                    <span class="certificate-zoom-pill">View</span>
-                  </div>
-                  <div class="certificate-info">
-                    <span class="certificate-jurisdiction">Singapore · Cap. 20</span>
-                    <div class="certificate-name">Singapore Share Certificate</div>
-                    <div class="certificate-meta">100,000,000 Shares · Reg. 202231656D</div>
-                  </div>
-                </div>
-
-                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-australia-share-certificate.jpg" data-cert-title="Australia Share Certificate" data-cert-meta="RAYSBOT PROPRIETARY LIMITED · A.C.N. 662 015 714 · 100,000,000 Shares (Victoria, Australia)">
-                  <div class="certificate-thumb-wrap">
-                    <img src="images/raysbot-australia-share-certificate.jpg" alt="Australia Share Certificate - RAYSBOT PROPRIETARY LIMITED" loading="lazy">
-                    <span class="certificate-zoom-pill">View</span>
-                  </div>
-                  <div class="certificate-info">
-                    <span class="certificate-jurisdiction">Australia · Victoria</span>
-                    <div class="certificate-name">Australia Share Certificate</div>
-                    <div class="certificate-meta">RAYSBOT PROPRIETARY LIMITED · ACN 662 015 714</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
             <!-- 6. "Hall of Fame" Section -->
             <div class="section-block">
               <h3 class="section-title">Hall of Fame</h3>
@@ -777,6 +743,16 @@
                 <input type="password" id="withdraw-pin-input" class="form-input" placeholder="Enter your 6-digit security PIN" inputmode="numeric" maxlength="6">
               </div>
               <button class="btn-i-recharged" id="btn-submit-withdraw" style="margin-top: 10px;">Submit Withdrawal Request</button>
+            </div>
+
+            <div class="tx-history-card withdraw-history-card">
+              <div class="tx-history-header">
+                <h4>My Withdrawal History</h4>
+                <span class="tx-history-badge">Saved Records</span>
+              </div>
+              <div id="withdraw-history-list" class="tx-history-list">
+                <div class="tx-history-empty">No withdrawal records yet.</div>
+              </div>
             </div>
           </div>
         </section>
@@ -940,11 +916,43 @@
               </div>
             </div>
             <div class="about-certs-section">
-              <div class="about-certs-heading">Corporate Registration &amp; Share Certificates</div>
-              <div class="about-certs-row">
-                <button type="button" class="about-cert-chip" data-cert-src="images/raysbot-acra-incorporation-certificate.jpg" data-cert-title="ACRA Certificate of Incorporation" data-cert-meta="RAYSBOT PRIVATE LIMITED · UEN: 202231656D · Incorporated 07/09/2022 (Singapore)">📄 ACRA Incorporation</button>
-                <button type="button" class="about-cert-chip" data-cert-src="images/raysbot-singapore-share-certificate.jpg" data-cert-title="Singapore Share Certificate" data-cert-meta="RAYSBOT PRIVATE LIMITED · Reg No: 202231656D · 100,000,000 Ordinary Shares (SGD 1.00)">📄 SG Share Certificate</button>
-                <button type="button" class="about-cert-chip" data-cert-src="images/raysbot-australia-share-certificate.jpg" data-cert-title="Australia Share Certificate" data-cert-meta="RAYSBOT PROPRIETARY LIMITED · A.C.N. 662 015 714 · 100,000,000 Shares (Victoria, Australia)">📄 AU Share Certificate</button>
+              <div class="about-certs-heading">Company Qualifications &amp; Certificates</div>
+              <div class="about-certs-grid">
+                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-acra-incorporation-certificate.jpg" data-cert-title="ACRA Certificate of Incorporation" data-cert-meta="RAYSBOT PRIVATE LIMITED · UEN: 202231656D · Incorporated 07/09/2022 (Singapore)">
+                  <div class="certificate-thumb-wrap">
+                    <img src="images/raysbot-acra-incorporation-certificate.jpg" alt="ACRA Certificate Confirming Incorporation of Company - RAYSBOT PRIVATE LIMITED" loading="lazy">
+                    <span class="certificate-zoom-pill">View</span>
+                  </div>
+                  <div class="certificate-info">
+                    <span class="certificate-jurisdiction">Singapore · ACRA</span>
+                    <div class="certificate-name">ACRA Incorporation Certificate</div>
+                    <div class="certificate-meta">RAYSBOT PRIVATE LIMITED · UEN 202231656D</div>
+                  </div>
+                </div>
+
+                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-singapore-share-certificate.jpg" data-cert-title="Singapore Share Certificate" data-cert-meta="RAYSBOT PRIVATE LIMITED · Reg No: 202231656D · 100,000,000 Ordinary Shares (SGD 1.00)">
+                  <div class="certificate-thumb-wrap">
+                    <img src="images/raysbot-singapore-share-certificate.jpg" alt="Singapore Share Certificate - RAYSBOT PRIVATE LIMITED" loading="lazy">
+                    <span class="certificate-zoom-pill">View</span>
+                  </div>
+                  <div class="certificate-info">
+                    <span class="certificate-jurisdiction">Singapore · Cap. 20</span>
+                    <div class="certificate-name">Singapore Share Certificate</div>
+                    <div class="certificate-meta">100,000,000 Shares · Reg. 202231656D</div>
+                  </div>
+                </div>
+
+                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-australia-share-certificate.jpg" data-cert-title="Australia Share Certificate" data-cert-meta="RAYSBOT PROPRIETARY LIMITED · A.C.N. 662 015 714 · 100,000,000 Shares (Victoria, Australia)">
+                  <div class="certificate-thumb-wrap">
+                    <img src="images/raysbot-australia-share-certificate.jpg" alt="Australia Share Certificate - RAYSBOT PROPRIETARY LIMITED" loading="lazy">
+                    <span class="certificate-zoom-pill">View</span>
+                  </div>
+                  <div class="certificate-info">
+                    <span class="certificate-jurisdiction">Australia · Victoria</span>
+                    <div class="certificate-name">Australia Share Certificate</div>
+                    <div class="certificate-meta">RAYSBOT PROPRIETARY LIMITED · ACN 662 015 714</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1014,6 +1022,6 @@
 
   </div>
 
-  <script src="app.js?v=2.5"></script>
+  <script src="app.js?v=2.6"></script>
 </body>
 </html>

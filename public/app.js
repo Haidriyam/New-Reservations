@@ -691,10 +691,12 @@ async function loadTeamData() {
     const formEl = document.getElementById('partner-bind-form');
     const nameEl = document.getElementById('partner-username-display');
     const profLabel = document.getElementById('profile-partner-label');
+    const unbindBtn = document.getElementById('btn-unbind-partner');
+    const lockNoteEl = document.getElementById('partner-lock-note');
 
     if (data.is_bound && data.bound_partner) {
       if (badgeEl) {
-        badgeEl.textContent = '✓ Linked Team';
+        badgeEl.textContent = data.can_unbind ? '✓ Linked Team' : '🔒 Locked Team';
         badgeEl.style.background = '#dcfce7';
         badgeEl.style.color = '#15803d';
       }
@@ -702,6 +704,23 @@ async function loadTeamData() {
       if (boxEl) boxEl.style.display = 'block';
       if (formEl) formEl.style.display = 'none';
       if (profLabel) profLabel.textContent = `${data.bound_partner} ›`;
+
+      if (data.can_unbind) {
+        const secs = Math.max(0, parseInt(data.unbind_remaining_seconds || 0, 10));
+        const hrs = Math.floor(secs / 3600);
+        const mins = Math.floor((secs % 3600) / 60);
+        if (unbindBtn) unbindBtn.style.display = 'inline-block';
+        if (lockNoteEl) {
+          lockNoteEl.classList.remove('is-locked');
+          lockNoteEl.textContent = `⏳ Unlink is only available for ${hrs}h ${mins}m after binding (locks after 24 hours).`;
+        }
+      } else {
+        if (unbindBtn) unbindBtn.style.display = 'none';
+        if (lockNoteEl) {
+          lockNoteEl.classList.add('is-locked');
+          lockNoteEl.textContent = '🔒 Partner link is locked (24-hour unlink window has expired). Contact administrator to modify.';
+        }
+      }
     } else {
       if (badgeEl) {
         badgeEl.textContent = 'Not Bound';
@@ -711,6 +730,7 @@ async function loadTeamData() {
       if (boxEl) boxEl.style.display = 'none';
       if (formEl) formEl.style.display = 'flex';
       if (profLabel) profLabel.textContent = 'Not Bound ›';
+      if (unbindBtn) unbindBtn.style.display = 'none';
     }
 
     // Render team member table
@@ -793,10 +813,17 @@ el.btnCopyInvite.addEventListener('click', () => {
 // -------------------------------------------------------------
 // 3. RECHARGE LOGIC (Video 2)
 // -------------------------------------------------------------
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
 async function loadRechargeInfo() {
-  const [data, config] = await Promise.all([
+  const [data, config, recData] = await Promise.all([
     api('/recharge/info'),
-    api('/system/public-config')
+    api('/system/public-config'),
+    api('/recharge/records')
   ]);
   if (config && config.success) {
     state.publicConfig = config;
@@ -811,6 +838,34 @@ async function loadRechargeInfo() {
     const instrEl = document.getElementById('recharge-instruction-text');
     if (instrEl) {
       instrEl.textContent = `The deposit address only supports TRC20-USDT. Range: ${minDep} - ${maxDep} USDT`;
+    }
+  }
+
+  const listEl = document.getElementById('recharge-history-list');
+  if (listEl && recData && recData.success) {
+    const records = recData.records || [];
+    if (records.length === 0) {
+      listEl.innerHTML = '<div class="tx-history-empty">No deposit records yet.</div>';
+    } else {
+      listEl.innerHTML = records.map(r => {
+        const st = (r.status || 'pending').toLowerCase();
+        const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
+        return `
+          <div class="tx-history-item">
+            <div class="tx-history-top">
+              <span class="tx-history-amount">+${parseFloat(r.amount || 0).toFixed(2)} USDT</span>
+              <span class="tx-history-status ${stCls}">${escapeHtml(st)}</span>
+            </div>
+            <div class="tx-history-meta">
+              <div><strong>TXID:</strong> ${escapeHtml(r.txid || 'Not provided')}</div>
+              <div><strong>Submitted:</strong> ${escapeHtml((r.created_at || '').slice(0, 16))}</div>
+              ${r.processed_at ? `<div><strong>Processed:</strong> ${escapeHtml(r.processed_at.slice(0, 16))}</div>` : ''}
+              ${r.proof_image ? `<div><strong>Receipt:</strong> <a class="tx-history-proof-link" href="${escapeHtml(r.proof_image)}" target="_blank" rel="noopener">View uploaded receipt ↗</a></div>` : ''}
+            </div>
+            ${r.admin_notes ? `<div class="tx-history-notes"><strong>Notes:</strong> ${escapeHtml(r.admin_notes)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
     }
   }
 }
@@ -858,10 +913,11 @@ el.btnIRecharged.addEventListener('click', async () => {
 
   if (data.success) {
     showSuccessToast(() => {
-      alert('Deposit submitted! Once approved by admin, funds will be instantly credited to your balance.');
+      alert('Deposit submitted! Your deposit details are saved below and awaiting approval.');
       el.depositAmountInput.value = '';
       el.depositTxidInput.value = '';
-      switchTab('trade');
+      if (el.depositProofFile) el.depositProofFile.value = '';
+      loadRechargeInfo();
     });
   } else {
     alert(data.message || 'Failed to submit deposit.');
@@ -974,13 +1030,16 @@ async function loadUserProfile() {
 }
 
 async function loadWithdrawalView() {
-  const profile = await api('/user/profile');
+  const [profile, recData] = await Promise.all([
+    api('/user/profile'),
+    api('/withdraw/records')
+  ]);
   if (profile && profile.success && profile.user) {
     state.user = profile.user;
   }
   if (state.user) {
     el.withdrawAvailableBal.textContent = `${parseFloat(state.user.balance).toFixed(2)} USDT`;
-    if (state.user.trc20_address) {
+    if (state.user.trc20_address && !el.withdrawAddressInput.value.trim()) {
       el.withdrawAddressInput.value = state.user.trc20_address;
     }
     const taskStatusEl = document.getElementById('withdraw-task-status');
@@ -998,6 +1057,33 @@ async function loadWithdrawalView() {
         taskStatusEl.style.color = '#16a34a';
         taskStatusEl.innerHTML = `✓ Daily Tasks Completed: <strong>${completed} / ${max}</strong> (Withdrawal Unlocked)`;
       }
+    }
+  }
+
+  const listEl = document.getElementById('withdraw-history-list');
+  if (listEl && recData && recData.success) {
+    const records = recData.records || [];
+    if (records.length === 0) {
+      listEl.innerHTML = '<div class="tx-history-empty">No withdrawal records yet.</div>';
+    } else {
+      listEl.innerHTML = records.map(w => {
+        const st = (w.status || 'pending').toLowerCase();
+        const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
+        return `
+          <div class="tx-history-item">
+            <div class="tx-history-top">
+              <span class="tx-history-amount">${parseFloat(w.amount || 0).toFixed(2)} USDT</span>
+              <span class="tx-history-status ${stCls}">${escapeHtml(st)}</span>
+            </div>
+            <div class="tx-history-meta">
+              <div><strong>TRC-20 Address:</strong> ${escapeHtml(w.trc20_address || '-')}</div>
+              <div><strong>Requested:</strong> ${escapeHtml((w.created_at || '').slice(0, 16))}</div>
+              ${w.processed_at ? `<div><strong>Processed:</strong> ${escapeHtml(w.processed_at.slice(0, 16))}</div>` : ''}
+            </div>
+            ${w.admin_notes ? `<div class="tx-history-notes"><strong>Notes:</strong> ${escapeHtml(w.admin_notes)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
     }
   }
 }
@@ -1037,7 +1123,9 @@ el.btnSubmitWithdraw.addEventListener('click', async () => {
   if (data.success) {
     showSuccessToast(() => {
       alert(data.message);
-      switchTab('personal');
+      el.withdrawAmountInput.value = '';
+      el.withdrawPinInput.value = '';
+      loadWithdrawalView();
     });
   } else {
     alert(data.message || 'Withdrawal failed.');

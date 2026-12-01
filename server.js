@@ -667,7 +667,8 @@ app.post('/api/withdraw/submit', authMiddleware, (req, res) => {
     const newBal = +(user.balance - withdrawAmt).toFixed(2);
     const newFrozen = +(user.frozen_balance + withdrawAmt).toFixed(2);
 
-    db.prepare('UPDATE users SET balance = ?, frozen_balance = ? WHERE id = ?').run(newBal, newFrozen, user.id);
+    const savedAddr = user.trc20_address || addr;
+    db.prepare('UPDATE users SET balance = ?, frozen_balance = ?, trc20_address = ? WHERE id = ?').run(newBal, newFrozen, savedAddr, user.id);
 
     db.prepare(`
       INSERT INTO withdrawals (user_id, amount, trc20_address, fee, actual_amount, status, created_at)

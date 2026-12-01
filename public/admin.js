@@ -693,7 +693,10 @@ async function loadRechargesTable() {
               <button class="btn-sm btn-success-sm" onclick="processRecharge(${r.id}, 'approve')">Approve & Credit</button>
               <button class="btn-sm btn-danger-sm" onclick="processRecharge(${r.id}, 'reject')">Reject</button>
             </div>
-          ` : `<span style="font-size:12px; color:#94a3b8;">Processed</span>`}
+          ` : `<div style="font-size:11.5px; color:#94a3b8;">
+            <div>${r.processed_at ? r.processed_at.slice(0, 16) : 'Processed'}</div>
+            ${r.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${r.admin_notes}</div>` : ''}
+          </div>`}
         </td>
       </tr>
     `).join('');
@@ -742,7 +745,10 @@ async function loadWithdrawalsTable() {
               <button class="btn-sm btn-success-sm" onclick="processWithdrawal(${w.id}, 'approve')">Approve</button>
               <button class="btn-sm btn-danger-sm" onclick="processWithdrawal(${w.id}, 'reject')">Reject & Refund</button>
             </div>
-          ` : `<span style="font-size:12px; color:#94a3b8;">Processed</span>`}
+          ` : `<div style="font-size:11.5px; color:#94a3b8;">
+            <div>${w.processed_at ? w.processed_at.slice(0, 16) : 'Processed'}</div>
+            ${w.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${w.admin_notes}</div>` : ''}
+          </div>`}
         </td>
       </tr>
     `).join('');
