@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Review Robot</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2.4">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ea6c35'><path d='M21 16.5C21 16.88 20.79 17.21 20.47 17.38L12.57 21.82C12.41 21.91 12.23 21.96 12.05 21.96C11.87 21.96 11.69 21.91 11.53 21.82L3.63 17.38C3.31 17.21 3.1 16.88 3.1 16.5V7.5C3.1 7.12 3.31 6.79 3.63 6.62L11.53 2.18C11.85 2 12.25 2 12.57 2.18L20.47 6.62C20.79 6.79 21 7.12 21 7.5V16.5Z'/></svg>">
 </head>
 <body>
@@ -185,16 +185,26 @@
         </div>
       </header>
 
-      <!-- MOBILE APP HEADER (Visible only on Mobile < 768px, exact match to video) -->
+      <!-- MOBILE APP HEADER (Consistent across all Mobile views) -->
       <header class="app-header">
-        <div class="header-left" id="header-back-btn" style="visibility: hidden;">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 18 9 12 15 6"></polyline>
-          </svg>
+        <div class="header-left-group">
+          <div class="header-left" id="header-back-btn" style="display: none;" aria-label="Go Back">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </div>
+          <div class="mobile-brand-badge" id="mobile-header-brand" onclick="switchTab('index')" title="Review Robot Home">
+            <div class="mobile-brand-icon">
+              <svg viewBox="0 0 24 24" fill="#ffffff" width="16" height="16">
+                <path d="M21 16.5C21 16.88 20.79 17.21 20.47 17.38L12.57 21.82C12.41 21.91 12.23 21.96 12.05 21.96C11.87 21.96 11.69 21.91 11.53 21.82L3.63 17.38C3.31 17.21 3.1 16.88 3.1 16.5V7.5C3.1 7.12 3.31 6.79 3.63 6.62L11.53 2.18C11.85 2 12.25 2 12.57 2.18L20.47 6.62C20.79 6.79 21 7.12 21 7.5V16.5Z"/>
+              </svg>
+            </div>
+          </div>
         </div>
-        <div class="header-title" id="page-title">Trade</div>
+        <div class="header-title" id="page-title">Home</div>
         <div class="header-right">
-          <div class="menu-dots" style="cursor: pointer;">
+          <button type="button" class="mobile-header-deposit-btn" onclick="switchTab('recharge')">+ Deposit</button>
+          <div class="menu-dots" title="My Account" aria-label="My Account">
             <span></span><span></span><span></span>
           </div>
         </div>
@@ -358,28 +368,28 @@
               </div>
 
               <!-- 2-Person Partner Team Binding Card -->
-              <div class="team-partner-card" style="background:#fff; border-radius:14px; padding:16px; margin-bottom:16px; box-shadow:0 1px 4px rgba(0,0,0,0.05); border:1px solid #fed7aa;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                  <strong style="font-size:14px; color:#c2410c;">👥 2-Person Partner Team</strong>
-                  <span id="partner-status-badge" style="font-size:11px; padding:3px 8px; border-radius:12px; background:#f1f5f9; color:#64748b; font-weight:600;">Not Bound</span>
+              <div class="team-partner-card">
+                <div class="partner-card-header">
+                  <strong class="partner-card-title">👥 2-Person Partner Team</strong>
+                  <span id="partner-status-badge" class="partner-status-badge">Not Bound</span>
                 </div>
-                <div id="partner-active-box" style="display:none; font-size:13px; color:#334155; margin-bottom:8px;">
-                  <div>Linked Partner: <strong id="partner-username-display" style="color:#ea580c; font-size:14px;">-</strong></div>
-                  <div style="font-size:11.5px; color:#6b7280; margin-top:4px;">When either partner completes their 60 tasks, 10% of their total cycle profit is automatically credited to the other partner!</div>
-                  <button id="btn-unbind-partner" style="margin-top:8px; padding:4px 10px; font-size:11px; background:#fee2e2; color:#ef4444; border:1px solid #fca5a5; border-radius:6px; cursor:pointer;">Unlink Partner</button>
+                <div id="partner-active-box" class="partner-active-box" style="display:none;">
+                  <div>Linked Partner: <strong id="partner-username-display" class="partner-username-highlight">-</strong></div>
+                  <div class="partner-active-desc">When either partner completes their 60 tasks, 10% of their total cycle profit is automatically credited to the other partner!</div>
+                  <button type="button" id="btn-unbind-partner" class="btn-unbind-partner">Unlink Partner</button>
                 </div>
-                <div id="partner-bind-form" style="display:flex; gap:8px;">
-                  <input type="text" id="input-bind-partner" placeholder="Partner username or invite code" style="flex:1; padding:8px 12px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;">
-                  <button id="btn-bind-partner" style="padding:8px 16px; background:#ea580c; color:#fff; border:none; border-radius:8px; font-weight:600; font-size:13px; cursor:pointer;">Bind Team</button>
+                <div id="partner-bind-form" class="partner-bind-form">
+                  <input type="text" id="input-bind-partner" class="partner-bind-input" placeholder="Partner username or invite code">
+                  <button type="button" id="btn-bind-partner" class="btn-bind-partner">Bind Team</button>
                 </div>
               </div>
 
               <div class="invite-share-card">
-                <div style="font-size: 14px; font-weight: 600; color: #111827; margin-bottom: 6px;">My Referral Invitation Code</div>
-                <p style="font-size: 12.5px; color: #64748b; margin-bottom: 12px;">Share your personal code with downline team members to receive commissions.</p>
-                <div style="display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 10px 14px; border-radius: 8px; border: 1px dashed #ea6c35;">
-                  <span id="my-invite-code-display" style="font-size: 17px; font-weight: 800; color: #ea580c; letter-spacing: 1.5px;">-</span>
-                  <button id="btn-copy-invite" style="padding: 6px 14px; font-size: 13px; font-weight: 600; background: #ea6c35; color: #fff; border: none; border-radius: 6px; cursor: pointer;">Copy Code</button>
+                <div class="invite-share-title">My Referral Invitation Code</div>
+                <p class="invite-share-desc">Share your personal code with downline team members to receive commissions.</p>
+                <div class="invite-code-box">
+                  <span id="my-invite-code-display" class="invite-code-value">-</span>
+                  <button type="button" id="btn-copy-invite" class="btn-copy-invite">Copy Code</button>
                 </div>
               </div>
             </div>
@@ -390,20 +400,22 @@
                   Total people <strong id="total-people-val">0</strong>
                 </div>
 
-                <table class="team-table">
-                  <thead>
-                    <tr>
-                      <th>User</th>
-                      <th>Number of contributions</th>
-                      <th>State</th>
-                    </tr>
-                  </thead>
-                  <tbody id="team-table-body">
-                    <tr>
-                      <td colspan="3" style="color: #9ca3af; padding: 24px;">No referrals yet</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <div class="table-responsive">
+                  <table class="team-table">
+                    <thead>
+                      <tr>
+                        <th>User</th>
+                        <th>Number of contributions</th>
+                        <th>State</th>
+                      </tr>
+                    </thead>
+                    <tbody id="team-table-body">
+                      <tr>
+                        <td colspan="3" style="color: #9ca3af; padding: 24px;">No referrals yet</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
 
@@ -446,7 +458,7 @@
             </div>
 
             <div class="recharge-right-col">
-              <div style="background: #fff; padding: 22px; border-radius: 16px; box-shadow: 0 2px 10px rgba(0,0,0,0.03);">
+              <div class="recharge-form-card">
                 <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 16px; color: #111827;">Submit Deposit Voucher</h3>
                 <div class="form-group">
                   <label class="form-label">Deposit Amount (USDT)</label>
@@ -629,6 +641,51 @@
               </div>
             </div>
 
+            <!-- 5.5 "Company Qualifications" Section (Official Certificates) -->
+            <div class="section-block">
+              <div class="section-header-row">
+                <h3 class="section-title">Company Qualifications</h3>
+                <span class="section-subtitle-badge">Official Certificates</span>
+              </div>
+              <div class="certificates-grid">
+                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-acra-incorporation-certificate.jpg" data-cert-title="ACRA Certificate of Incorporation" data-cert-meta="RAYSBOT PRIVATE LIMITED · UEN: 202231656D · Incorporated 07/09/2022 (Singapore)">
+                  <div class="certificate-thumb-wrap">
+                    <img src="images/raysbot-acra-incorporation-certificate.jpg" alt="ACRA Certificate Confirming Incorporation of Company - RAYSBOT PRIVATE LIMITED" loading="lazy">
+                    <span class="certificate-zoom-pill">View</span>
+                  </div>
+                  <div class="certificate-info">
+                    <span class="certificate-jurisdiction">Singapore · ACRA</span>
+                    <div class="certificate-name">ACRA Incorporation Certificate</div>
+                    <div class="certificate-meta">RAYSBOT PRIVATE LIMITED · UEN 202231656D</div>
+                  </div>
+                </div>
+
+                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-singapore-share-certificate.jpg" data-cert-title="Singapore Share Certificate" data-cert-meta="RAYSBOT PRIVATE LIMITED · Reg No: 202231656D · 100,000,000 Ordinary Shares (SGD 1.00)">
+                  <div class="certificate-thumb-wrap">
+                    <img src="images/raysbot-singapore-share-certificate.jpg" alt="Singapore Share Certificate - RAYSBOT PRIVATE LIMITED" loading="lazy">
+                    <span class="certificate-zoom-pill">View</span>
+                  </div>
+                  <div class="certificate-info">
+                    <span class="certificate-jurisdiction">Singapore · Cap. 20</span>
+                    <div class="certificate-name">Singapore Share Certificate</div>
+                    <div class="certificate-meta">100,000,000 Shares · Reg. 202231656D</div>
+                  </div>
+                </div>
+
+                <div class="certificate-card" role="button" tabindex="0" data-cert-src="images/raysbot-australia-share-certificate.jpg" data-cert-title="Australia Share Certificate" data-cert-meta="RAYSBOT PROPRIETARY LIMITED · A.C.N. 662 015 714 · 100,000,000 Shares (Victoria, Australia)">
+                  <div class="certificate-thumb-wrap">
+                    <img src="images/raysbot-australia-share-certificate.jpg" alt="Australia Share Certificate - RAYSBOT PROPRIETARY LIMITED" loading="lazy">
+                    <span class="certificate-zoom-pill">View</span>
+                  </div>
+                  <div class="certificate-info">
+                    <span class="certificate-jurisdiction">Australia · Victoria</span>
+                    <div class="certificate-name">Australia Share Certificate</div>
+                    <div class="certificate-meta">RAYSBOT PROPRIETARY LIMITED · ACN 662 015 714</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- 6. "Hall of Fame" Section -->
             <div class="section-block">
               <h3 class="section-title">Hall of Fame</h3>
@@ -663,7 +720,7 @@
                   </div>
                   <div>
                     <div class="bal-label">Today's Benefits</div>
-                    <div class="bal-val" style="color: #ea580c;"><span id="personal-today-benefits">0.00</span> <small>USDT</small></div>
+                    <div class="bal-val bal-val-highlight"><span id="personal-today-benefits">0.00</span> <small>USDT</small></div>
                   </div>
                   <div>
                     <div class="bal-label">Frozen Balance</div>
@@ -747,7 +804,7 @@
             <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
             <polyline points="9 22 9 12 15 12 15 22"></polyline>
           </svg>
-          <span>Index</span>
+          <span>Home</span>
         </div>
 
         <div class="nav-tab" data-tab="order">
@@ -756,7 +813,7 @@
             <rect x="1" y="3" width="22" height="5"></rect>
             <line x1="10" y1="12" x2="14" y2="12"></line>
           </svg>
-          <span>Order</span>
+          <span>Orders</span>
         </div>
 
         <div class="nav-tab" data-tab="trade">
@@ -783,7 +840,7 @@
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          <span>Personal</span>
+          <span>Account</span>
         </div>
       </nav>
 
@@ -815,7 +872,7 @@
           </div>
           <div class="dialog-actions">
             <button class="btn-cancel" id="btn-cancel-trading">Cancel</button>
-            <button class="btn-trade" id="btn-start-trading">Start trading</button>
+            <button class="btn-trading btn-trade" id="btn-start-trading">Start trading</button>
           </div>
         </div>
       </div>
@@ -896,9 +953,36 @@
                 <div><strong>Safe & Compliant:</strong> Protected by encrypted smart contract settlements and 24/7 priority customer service.</div>
               </div>
             </div>
+            <div class="about-certs-section">
+              <div class="about-certs-heading">Corporate Registration &amp; Share Certificates</div>
+              <div class="about-certs-row">
+                <button type="button" class="about-cert-chip" data-cert-src="images/raysbot-acra-incorporation-certificate.jpg" data-cert-title="ACRA Certificate of Incorporation" data-cert-meta="RAYSBOT PRIVATE LIMITED · UEN: 202231656D · Incorporated 07/09/2022 (Singapore)">📄 ACRA Incorporation</button>
+                <button type="button" class="about-cert-chip" data-cert-src="images/raysbot-singapore-share-certificate.jpg" data-cert-title="Singapore Share Certificate" data-cert-meta="RAYSBOT PRIVATE LIMITED · Reg No: 202231656D · 100,000,000 Ordinary Shares (SGD 1.00)">📄 SG Share Certificate</button>
+                <button type="button" class="about-cert-chip" data-cert-src="images/raysbot-australia-share-certificate.jpg" data-cert-title="Australia Share Certificate" data-cert-meta="RAYSBOT PROPRIETARY LIMITED · A.C.N. 662 015 714 · 100,000,000 Shares (Victoria, Australia)">📄 AU Share Certificate</button>
+              </div>
+            </div>
           </div>
           <div class="modal-dialog-footer">
             <button class="btn-primary-action" id="btn-confirm-about">Got it</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5.5 Modal: Certificate Lightbox Viewer -->
+      <div id="modal-certificate-preview" class="modal-overlay">
+        <div class="modal-dialog-generic cert-lightbox-dialog">
+          <div class="modal-dialog-header">
+            <h3 id="cert-preview-title">Official Certificate</h3>
+            <button type="button" class="modal-close-x" id="btn-close-cert-preview">&times;</button>
+          </div>
+          <div class="modal-dialog-body cert-lightbox-body">
+            <p id="cert-preview-meta" class="cert-preview-meta"></p>
+            <div class="cert-preview-img-wrap">
+              <img id="cert-preview-img" src="" alt="Certificate Preview">
+            </div>
+          </div>
+          <div class="modal-dialog-footer">
+            <button type="button" class="btn-primary-action" id="btn-confirm-cert-preview">Close</button>
           </div>
         </div>
       </div>
@@ -944,6 +1028,6 @@
 
   </div>
 
-  <script src="app.js?v=2.3"></script>
+  <script src="app.js?v=2.4"></script>
 </body>
 </html>

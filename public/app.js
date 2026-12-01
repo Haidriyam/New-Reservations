@@ -9,7 +9,8 @@ const API_BASE = '/api';
 const state = {
   token: localStorage.getItem('rr_token') || '',
   user: null,
-  currentTab: 'trade',
+  currentTab: 'index',
+  previousTab: 'index',
   matchedProduct: null,
   activeLuckyOrder: null,
   unpreparedOrder: null,
@@ -284,6 +285,9 @@ document.getElementById('desktop-btn-logout')?.addEventListener('click', logoutU
 // TAB NAVIGATION (Mobile & Desktop)
 // -------------------------------------------------------------
 function switchTab(tabName) {
+  if (state.currentTab && state.currentTab !== tabName && state.currentTab !== 'recharge' && state.currentTab !== 'withdraw') {
+    state.previousTab = state.currentTab;
+  }
   state.currentTab = tabName;
 
   // Update mobile tabs active state
@@ -316,31 +320,37 @@ function switchTab(tabName) {
   // Update Header Title
   const titles = {
     index: 'Review Robot',
-    order: 'Order',
+    order: 'Orders',
     trade: 'Trade',
     team: 'Team',
-    personal: 'Personal',
-    recharge: 'Recharge',
+    personal: 'My Account',
+    recharge: 'Deposit USDT',
     withdraw: 'Withdrawal'
   };
-  el.pageTitle.textContent = titles[tabName] || 'Review Robot';
+  if (el.pageTitle) el.pageTitle.textContent = titles[tabName] || 'Review Robot';
 
-  // Mobile app-header visibility (Index has no header bar in video)
+  // Keep mobile header visible across all views so mobile matches web consistency
   const appHeader = document.querySelector('.app-header');
   if (appHeader) {
-    if (tabName === 'index') {
-      appHeader.style.display = 'none';
-    } else {
-      appHeader.style.display = 'flex';
-    }
+    appHeader.style.display = 'flex';
   }
 
-  // Back button visibility
+  // Toggle Back button vs Brand icon
+  const mobileBrand = document.getElementById('mobile-header-brand');
   if (tabName === 'recharge' || tabName === 'withdraw') {
-    el.headerBackBtn.style.visibility = 'visible';
+    if (el.headerBackBtn) {
+      el.headerBackBtn.style.display = 'flex';
+      el.headerBackBtn.style.visibility = 'visible';
+    }
+    if (mobileBrand) mobileBrand.style.display = 'none';
   } else {
-    el.headerBackBtn.style.visibility = 'hidden';
+    if (el.headerBackBtn) el.headerBackBtn.style.display = 'none';
+    if (mobileBrand) mobileBrand.style.display = 'flex';
   }
+
+  // Scroll view back to top on tab switch
+  const appContent = document.querySelector('.app-content');
+  if (appContent) appContent.scrollTop = 0;
 
   // Load view-specific data
   if (tabName === 'index') loadIndexView();
@@ -882,32 +892,33 @@ async function loadOrders(status = 'all') {
       return;
     }
 
-    el.ordersListContainer.innerHTML = data.orders.map(o => `
-      <div style="background: #fff; border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 4px rgba(0,0,0,0.04);">
-        <div style="display: flex; justify-content: space-between; font-size: 12px; color: #6b7280; margin-bottom: 8px;">
-          <span>Order #${o.order_no}</span>
-          <span style="font-weight: 600; color: ${o.status === 'completed' ? '#10b981' : (o.status === 'unprepared' ? '#ef4444' : '#6b7280')}">
-            ${o.status.toUpperCase()}
-          </span>
+    el.ordersListContainer.innerHTML = data.orders.map(o => {
+      const statusClass = o.status === 'completed' ? 'status-completed' : (o.status === 'unprepared' ? 'status-unprepared' : 'status-default');
+      return `
+      <div class="order-card">
+        <div class="order-card-head">
+          <span class="order-card-no">Order #${o.order_no}</span>
+          <span class="order-card-status ${statusClass}">${o.status.toUpperCase()}</span>
         </div>
-        <div style="display: flex; gap: 12px; margin-bottom: 10px;">
-          <img src="${o.product_image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?w=100'}" style="width: 60px; height: 50px; object-fit: cover; border-radius: 6px; background: #f1f5f9;">
-          <div style="flex: 1;">
-            <div style="font-size: 13px; font-weight: 600; color: #111827; line-height: 1.3;">${o.product_name}</div>
-            <div style="font-size: 12px; color: #ea580c; font-weight: 700; margin-top: 4px;">USDT ${parseFloat(o.amount).toFixed(2)}</div>
+        <div class="order-card-body">
+          <img class="order-card-img" src="${o.product_image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?w=100'}" alt="${o.product_name || 'Product'}">
+          <div class="order-card-info">
+            <div class="order-card-title">${o.product_name}</div>
+            <div class="order-card-amount">USDT ${parseFloat(o.amount).toFixed(2)}</div>
           </div>
         </div>
-        <div style="display: flex; justify-content: space-between; font-size: 12px; color: #4b5563; border-top: 1px dashed #e5e7eb; padding-top: 8px;">
+        <div class="order-card-footer">
           <span>Expected Return: <strong style="color: #ea580c;">+${parseFloat(o.commission).toFixed(2)} USDT</strong></span>
           <span>${(o.created_at || '').slice(0, 16)}</span>
         </div>
         ${o.status === 'unprepared' ? `
-          <button onclick="completeUnpreparedOrder(${o.id})" style="width: 100%; height: 38px; margin-top: 10px; background: #ea6c35; color: #fff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;">
-            Pay & Complete Order
+          <button type="button" class="order-card-btn" onclick="completeUnpreparedOrder(${o.id})">
+            Pay &amp; Complete Order
           </button>
         ` : ''}
       </div>
-    `).join('');
+      `;
+    }).join('');
   }
 }
 
@@ -1061,8 +1072,8 @@ document.getElementById('menu-btn-support').addEventListener('click', () => {
 document.getElementById('menu-btn-logout').addEventListener('click', logoutUser);
 
 // Header Back Button
-el.headerBackBtn.addEventListener('click', () => {
-  switchTab('index');
+el.headerBackBtn?.addEventListener('click', () => {
+  switchTab(state.previousTab || 'index');
 });
 
 // Mobile Header Menu Dots -> Navigate to Personal
@@ -1109,6 +1120,57 @@ document.getElementById('btn-close-help')?.addEventListener('click', () => {
 });
 document.getElementById('btn-confirm-help')?.addEventListener('click', () => {
   modalHelp?.classList.remove('active');
+});
+
+// Certificate Lightbox Viewer
+const modalCertPreview = document.getElementById('modal-certificate-preview');
+const certPreviewImg = document.getElementById('cert-preview-img');
+const certPreviewTitle = document.getElementById('cert-preview-title');
+const certPreviewMeta = document.getElementById('cert-preview-meta');
+
+function openCertificateModal(card) {
+  const src = card.getAttribute('data-cert-src');
+  const title = card.getAttribute('data-cert-title') || 'Official Certificate';
+  const meta = card.getAttribute('data-cert-meta') || '';
+  if (!src || !modalCertPreview) return;
+  if (certPreviewImg) {
+    certPreviewImg.src = src;
+    certPreviewImg.alt = title;
+  }
+  if (certPreviewTitle) certPreviewTitle.textContent = title;
+  if (certPreviewMeta) certPreviewMeta.textContent = meta;
+  modalCertPreview.classList.add('active');
+}
+
+function closeCertificateModal() {
+  modalCertPreview?.classList.remove('active');
+}
+
+document.querySelectorAll('[data-cert-src]').forEach(card => {
+  card.addEventListener('click', () => openCertificateModal(card));
+  card.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openCertificateModal(card);
+    }
+  });
+});
+
+document.getElementById('btn-close-cert-preview')?.addEventListener('click', closeCertificateModal);
+document.getElementById('btn-confirm-cert-preview')?.addEventListener('click', closeCertificateModal);
+
+[modalAbout, modalHelp, modalCertPreview].forEach(modal => {
+  modal?.addEventListener('click', (e) => {
+    if (e.target === modal) modal.classList.remove('active');
+  });
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeCertificateModal();
+    modalAbout?.classList.remove('active');
+    modalHelp?.classList.remove('active');
+  }
 });
 
 // Partner Carousel Scroll
