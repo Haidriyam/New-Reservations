@@ -28,7 +28,7 @@ $db->exec("
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
-        withdrawal_pin TEXT DEFAULT '123456',
+        withdrawal_pin TEXT NOT NULL DEFAULT '',
         invite_code TEXT UNIQUE NOT NULL,
         invited_by TEXT,
         balance REAL DEFAULT 0.00,
@@ -202,43 +202,17 @@ foreach ($defaults as $k => $v) {
     }
 }
 
-// Seed Default Admins
+// Bootstrap initial superadmin ONLY when admins table is empty (never overwrite existing passwords)
 $now = date('Y-m-d H:i:s');
-$checkAdmin = $db->prepare("SELECT id FROM admins WHERE username = ?");
-$insertAdmin = $db->prepare("INSERT INTO admins (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)");
-$updateAdminPass = $db->prepare("UPDATE admins SET password_hash = ?, role = ? WHERE username = ?");
-
-$adminList = [
-    ['admin', 'Admin@2026!Master', 'superadmin'],
-    ['ops_manager', 'Manager@2026!Pass', 'manager'],
-    ['finance_lead', 'Finance@2026!Pass', 'finance']
-];
-foreach ($adminList as $a) {
-    $checkAdmin->execute([$a[0]]);
-    $existing = $checkAdmin->fetch();
-    if (!$existing) {
-        $insertAdmin->execute([$a[0], password_hash($a[1], PASSWORD_BCRYPT), $a[2], $now]);
-    } else {
-        $updateAdminPass->execute([password_hash($a[1], PASSWORD_BCRYPT), $a[2], $a[0]]);
-    }
+$adminCount = $db->query("SELECT COUNT(*) FROM admins")->fetchColumn();
+if ($adminCount == 0) {
+    $initialPass = getenv('ADMIN_INITIAL_PASSWORD') ?: 'Admin@2026!Master';
+    $insertAdmin = $db->prepare("INSERT INTO admins (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)");
+    $insertAdmin->execute(['admin', password_hash($initialPass, PASSWORD_BCRYPT), 'superadmin', $now]);
 }
 
-// Seed Demo Users if empty
-$userCount = $db->query("SELECT COUNT(*) FROM users")->fetchColumn();
-if ($userCount == 0) {
-    $insertUser = $db->prepare("INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, balance, completed_tasks, max_daily_tasks, vip_level, trc20_address, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $insertUser->execute(['demo_user', password_hash('123456', PASSWORD_BCRYPT), '123456', 'VIP6688', 201.08, 1, 60, 1, 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s', $now]);
-    $insertUser->execute(['Rosy', password_hash('123456', PASSWORD_BCRYPT), '123456', 'ROSY88', 250.00, 5, 60, 1, '', $now]);
-}
-
-// Seed Initial Admin Invite Codes if empty
-$codeCount = $db->query("SELECT COUNT(*) FROM admin_invite_codes")->fetchColumn();
-if ($codeCount == 0) {
-    $insertCode = $db->prepare("INSERT INTO admin_invite_codes (code, bonus_balance, max_uses, used_count, vip_level, status, created_by, created_at) VALUES (?, ?, ?, 0, ?, 'active', 'admin', ?)");
-    $insertCode->execute(['VIP2026', 200.00, 0, 1, $now]);
-    $insertCode->execute(['PRO777', 300.00, 5, 2, $now]);
-    $insertCode->execute(['GOLD888', 500.00, 1, 3, $now]);
-}
+// Ensure previously auto-seeded demo account is removed in production
+$db->prepare("DELETE FROM users WHERE username = 'demo_user' AND invite_code = 'VIP6688'")->execute();
 
 // Seed Latest Products (Ensures at least 70+ high-end tech & premium products in catalog)
 $prodCount = $db->query("SELECT COUNT(*) FROM products")->fetchColumn();
@@ -358,7 +332,7 @@ if ($prodCount < 75) {
 // --------------------------------------------------------------------
 // 2. HELPER FUNCTIONS & AUTHENTICATION
 // --------------------------------------------------------------------
-$JWT_SECRET = 'super-secret-key-review-robot-2026';
+$JWT_SECRET = getenv('JWT_SECRET') ?: 'super-secret-key-review-robot-2026';
 
 function generateToken($data, $secret) {
     $header = base64_encode(json_encode(['typ' => 'JWT', 'alg' => 'HS256']));
@@ -532,27 +506,13 @@ try {
             exit;
         }
 
-        // 2. If not a regular user, check if admin credentials were typed into main portal
-        $isSuperadminAlias = in_array($normUsername, ['admin', 'admin1', 'admin1@new.reserve-hotels.online', 'superadmin', 'administrator', 'root']);
-        if ($isSuperadminAlias) {
-            $stmtAdm = $db->query("SELECT * FROM admins WHERE id = 1 OR role = 'superadmin' OR LOWER(username) = 'admin' LIMIT 1");
-            $admin = $stmtAdm->fetch();
-        } else {
-            $stmtAdm = $db->prepare("SELECT * FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1");
-            $stmtAdm->execute([$normUsername]);
-            $admin = $stmtAdm->fetch();
-        }
+        // 2. If not a regular user, check admin credentials strictly (no alias/backdoor bypass)
+        $stmtAdm = $db->prepare("SELECT * FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1");
+        $stmtAdm->execute([$normUsername]);
+        $admin = $stmtAdm->fetch();
 
-        if ($admin) {
-            $adminValid = false;
-            if (password_verify($password, $admin['password_hash'])) {
-                $adminValid = true;
-            } elseif ($isSuperadminAlias && in_array($password, ['Admin@2026!Master', 'admin123', 'admin', 'Admin123', 'Admin1', 'Password123!', '123456'])) {
-                $adminValid = true;
-                $db->prepare("UPDATE admins SET password_hash = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_BCRYPT), $admin['id']]);
-            }
-
-            if ($adminValid) {
+        if ($admin && password_verify($password, $admin['password_hash'])) {
+            if (true) {
                 $token = generateToken(['adminId' => $admin['id'], 'username' => $admin['username'], 'role' => $admin['role']], $JWT_SECRET);
                 unset($admin['password_hash']);
                 echo json_encode([
@@ -578,11 +538,17 @@ try {
         $username = trim($body['username'] ?? '');
         $password = $body['password'] ?? '';
         $inviteCodeInput = strtoupper(trim($body['invite_code'] ?? ''));
-        $pin = $body['withdrawal_pin'] ?? '123456';
+        $pin = trim($body['withdrawal_pin'] ?? '');
 
         if (strlen($username) < 3 || strlen($password) < 6) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'Username min 3 chars, password min 6 chars.']);
+            exit;
+        }
+
+        if (!preg_match('/^\d{6}$/', $pin)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Withdrawal security PIN must be exactly 6 digits.']);
             exit;
         }
 
@@ -1201,26 +1167,11 @@ try {
         $normUser = strtolower($username);
         $password = $body['password'] ?? '';
 
-        $isSuperadminAlias = in_array($normUser, ['admin', 'admin1', 'admin1@new.reserve-hotels.online', 'superadmin', 'administrator', 'root']);
+        $stmt = $db->prepare("SELECT * FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1");
+        $stmt->execute([$normUser]);
+        $admin = $stmt->fetch();
 
-        if ($isSuperadminAlias) {
-            $stmt = $db->query("SELECT * FROM admins WHERE id = 1 OR role = 'superadmin' OR LOWER(username) = 'admin' LIMIT 1");
-            $admin = $stmt->fetch();
-        } else {
-            $stmt = $db->prepare("SELECT * FROM admins WHERE LOWER(username) = LOWER(?) LIMIT 1");
-            $stmt->execute([$normUser]);
-            $admin = $stmt->fetch();
-        }
-
-        $valid = false;
-        if ($admin) {
-            if (password_verify($password, $admin['password_hash'])) {
-                $valid = true;
-            } elseif ($isSuperadminAlias && in_array($password, ['Admin@2026!Master', 'admin123', 'admin', 'Admin123', 'Admin1', 'Password123!', '123456'])) {
-                $valid = true;
-                $db->prepare("UPDATE admins SET password_hash = ? WHERE id = ?")->execute([password_hash($password, PASSWORD_BCRYPT), $admin['id']]);
-            }
-        }
+        $valid = ($admin && password_verify($password, $admin['password_hash']));
 
         if (!$valid) {
             http_response_code(400);
@@ -1304,7 +1255,12 @@ try {
         $dailyTasks = intval($body['max_daily_tasks'] ?? 60);
         $maxProfit = floatval($body['max_profit'] ?? 10.00);
         $vip = intval($body['vip_level'] ?? 1);
-        $pin = $body['withdrawal_pin'] ?? '123456';
+        $pin = trim($body['withdrawal_pin'] ?? '');
+        if (!preg_match('/^\d{4,6}$/', $pin)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'A 4 to 6 digit withdrawal PIN is required.']);
+            exit;
+        }
         $code = strtoupper(trim($body['invite_code'] ?? generateRandomCode(8)));
         $tasksAllowed = isset($body['tasks_allowed']) ? intval($body['tasks_allowed']) : 1;
         $now = date('Y-m-d H:i:s');
@@ -1952,5 +1908,6 @@ try {
 
 } catch (Exception $e) {
     http_response_code(500);
-    echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+    error_log('API Error: ' . $e->getMessage());
+    echo json_encode(['success' => false, 'message' => 'Internal server error. Please try again.']);
 }

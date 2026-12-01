@@ -15,7 +15,7 @@ function initDatabase() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
-      withdrawal_pin TEXT DEFAULT '123456',
+      withdrawal_pin TEXT NOT NULL DEFAULT '',
       invite_code TEXT UNIQUE NOT NULL,
       invited_by TEXT,
       balance REAL DEFAULT 0.00,
@@ -191,20 +191,18 @@ function initDatabase() {
     }
   }
 
-  // Seed default admins with RBAC roles
-  const salt = bcrypt.genSaltSync(10);
-  const now = new Date().toISOString();
-  const getAdmin = db.prepare('SELECT id FROM admins WHERE username = ?');
-  const insertAdmin = db.prepare('INSERT INTO admins (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)');
-
-  if (!getAdmin.get('admin')) {
-    insertAdmin.run('admin', bcrypt.hashSync('Admin@2026!Master', salt), 'superadmin', now);
-  }
-  if (!getAdmin.get('ops_manager')) {
-    insertAdmin.run('ops_manager', bcrypt.hashSync('Manager@2026!Pass', salt), 'manager', now);
-  }
-  if (!getAdmin.get('finance_lead')) {
-    insertAdmin.run('finance_lead', bcrypt.hashSync('Finance@2026!Pass', salt), 'finance', now);
+  // Bootstrap initial superadmin ONLY if no admins exist
+  const adminCount = db.prepare('SELECT COUNT(*) as count FROM admins').get().count;
+  if (adminCount === 0) {
+    const salt = bcrypt.genSaltSync(10);
+    const now = new Date().toISOString();
+    const initialPass = process.env.ADMIN_INITIAL_PASSWORD || 'Admin@2026!Master';
+    db.prepare('INSERT INTO admins (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)').run(
+      'admin',
+      bcrypt.hashSync(initialPass, salt),
+      'superadmin',
+      now
+    );
   }
 
   // Seed rich product catalog including latest products: PS5, iPhone 16 Pro, MacBook, etc.
@@ -332,36 +330,7 @@ function initDatabase() {
     }
   }
 
-  // Seed initial Admin Invite Codes / VIP Tokens if empty
-  const codeCheck = db.prepare('SELECT COUNT(*) as count FROM admin_invite_codes').get();
-  if (codeCheck.count === 0) {
-    const insertCode = db.prepare(`
-      INSERT INTO admin_invite_codes (code, bonus_balance, max_uses, used_count, vip_level, status, created_by, created_at)
-      VALUES (?, ?, ?, 0, ?, 'active', 'admin', ?)
-    `);
-    const now = new Date().toISOString();
-    insertCode.run('VIP2026', 200.00, 0, 1, now); // Unlimited public promo code
-    insertCode.run('PRO777', 300.00, 5, 2, now);  // VIP 2 code (5 uses)
-    insertCode.run('GOLD888', 500.00, 1, 3, now); // Exclusive single-use VIP 3 token
-  }
 
-  // Seed demo user if empty
-  const userCheck = db.prepare('SELECT COUNT(*) as count FROM users').get();
-  if (userCheck.count === 0) {
-    const salt = bcrypt.genSaltSync(10);
-    const hash = bcrypt.hashSync('123456', salt);
-    const now = new Date().toISOString();
-
-    db.prepare(`
-      INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run('Rosy', hash, '123456', 'ROSY88', null, 500.00, 0.00, 60, 60, 2, 'TRosy8899XXYYZZaab77cc88', now);
-
-    db.prepare(`
-      INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run('demo_user', hash, '123456', 'VIP6688', 'ROSY88', 201.08, 14.43, 1, 60, 1, 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s', now);
-  }
 }
 
 initDatabase();

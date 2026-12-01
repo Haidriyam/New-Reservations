@@ -86,17 +86,6 @@ function showAdminDashboard() {
   }
 }
 
-// Quick Fill Master Admin Button
-const btnQuickFill = document.getElementById('btn-quick-admin-fill');
-if (btnQuickFill) {
-  btnQuickFill.addEventListener('click', () => {
-    document.getElementById('admin-username-input').value = 'admin';
-    document.getElementById('admin-password-input').value = 'Admin@2026!Master';
-    const errBox = document.getElementById('admin-login-error');
-    if (errBox) errBox.style.display = 'none';
-  });
-}
-
 // Admin Login Form
 document.getElementById('form-admin-login').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -368,7 +357,7 @@ document.getElementById('form-create-user-modal').addEventListener('submit', asy
     max_daily_tasks: parseInt(document.getElementById('newuser-tasks').value) || 60,
     max_profit: parseFloat(document.getElementById('newuser-maxprofit')?.value) || 10.00,
     vip_level: parseInt(document.getElementById('newuser-vip').value) || 1,
-    withdrawal_pin: document.getElementById('newuser-pin').value || '123456',
+    withdrawal_pin: document.getElementById('newuser-pin').value.trim(),
     tasks_allowed: parseInt(document.getElementById('newuser-tasks-allowed')?.value || 1),
     invite_code: document.getElementById('newuser-code').value.trim() || undefined,
     invited_by: document.getElementById('newuser-inviter').value.trim() || undefined

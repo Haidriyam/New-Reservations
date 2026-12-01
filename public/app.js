@@ -189,12 +189,6 @@ document.getElementById('link-to-login').addEventListener('click', (e) => {
   setAuthMode('login');
 });
 
-// Quick Fill Demo Account
-document.getElementById('gate-btn-fill-demo').addEventListener('click', () => {
-  document.getElementById('gate-login-username').value = 'demo_user';
-  document.getElementById('gate-login-password').value = '123456';
-});
-
 // Sign In Form Submit
 formGateLogin.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -250,7 +244,12 @@ formGateRegister.addEventListener('submit', async (e) => {
   }
 
   if (!invite_code) {
-    alert('Invitation code is mandatory. Please enter an inviter code or VIP token.');
+    alert('Invitation code is mandatory. Please enter a valid invitation code.');
+    return;
+  }
+
+  if (!/^\d{6}$/.test(withdrawal_pin)) {
+    alert('Withdrawal Security PIN must be exactly 6 digits.');
     return;
   }
 
@@ -444,11 +443,8 @@ function loadIndexView() {
   // Update cumulative income
   const cumEl = document.getElementById('index-cumulative-income');
   if (cumEl) {
-    if (state.user && state.user.balance !== undefined && parseFloat(state.user.balance) > 0) {
-      cumEl.textContent = parseFloat(state.user.balance).toFixed(2);
-    } else {
-      cumEl.textContent = '546.12';
-    }
+    const bal = state.user && state.user.balance !== undefined ? parseFloat(state.user.balance) : 0;
+    cumEl.textContent = (isNaN(bal) ? 0 : bal).toFixed(2);
   }
 
   startIndexTicker();
@@ -1186,7 +1182,7 @@ document.getElementById('partner-next-btn')?.addEventListener('click', () => {
 // APP INITIALIZATION
 // -------------------------------------------------------------
 async function init() {
-  // Check URL query for referral code e.g. ?ref=ROSY88
+  // Check URL query for referral code e.g. ?ref=CODE
   const urlParams = new URLSearchParams(window.location.search);
   const refParam = urlParams.get('ref') || urlParams.get('code');
   if (refParam) {

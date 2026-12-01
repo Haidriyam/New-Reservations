@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Review Robot</title>
-  <link rel="stylesheet" href="style.css?v=2.4">
+  <link rel="stylesheet" href="style.css?v=2.5">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ea6c35'><path d='M21 16.5C21 16.88 20.79 17.21 20.47 17.38L12.57 21.82C12.41 21.91 12.23 21.96 12.05 21.96C11.87 21.96 11.69 21.91 11.53 21.82L3.63 17.38C3.31 17.21 3.1 16.88 3.1 16.5V7.5C3.1 7.12 3.31 6.79 3.63 6.62L11.53 2.18C11.85 2 12.25 2 12.57 2.18L20.47 6.62C20.79 6.79 21 7.12 21 7.5V16.5Z'/></svg>">
 </head>
 <body>
@@ -57,20 +57,6 @@
           <div class="auth-switch-prompt">
             Don't have an account? <a href="#" id="link-to-register">Register with Invitation Code</a>
           </div>
-
-          <div class="auth-demo-divider">
-            <span>OR QUICK DEMO</span>
-          </div>
-          
-          <button type="button" class="auth-demo-btn" id="gate-btn-fill-demo">
-            ⚡ Fill Demo Credentials (demo_user)
-          </button>
-
-          <div style="margin-top: 14px; text-align: center; font-size: 12px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 12px;">
-            <a href="/admin-portal.html" style="color: #f97316; text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; gap: 5px;">
-              🛡️ HQ Admin Control Portal &rarr;
-            </a>
-          </div>
         </form>
 
         <!-- Sign Up / Register Form -->
@@ -103,16 +89,16 @@
             <label class="auth-label">Invitation Code / VIP Token <span class="required-star">*</span></label>
             <div class="auth-input-wrap highlight-wrap">
               <span class="auth-input-icon">🔑</span>
-              <input type="text" id="gate-reg-invite-code" class="auth-input" placeholder="e.g. ROSY88 or VIP2026" required>
+              <input type="text" id="gate-reg-invite-code" class="auth-input" placeholder="Enter invitation code" required>
             </div>
-            <div class="auth-field-hint">Invitation code is mandatory. Use an inviter code (e.g. ROSY88) or platform VIP token (VIP2026).</div>
+            <div class="auth-field-hint">An invitation code from your referrer or team is required to register.</div>
           </div>
 
           <div class="auth-field">
             <label class="auth-label">Withdrawal Security PIN (6 Digits)</label>
             <div class="auth-input-wrap">
               <span class="auth-input-icon">🛡️</span>
-              <input type="password" id="gate-reg-pin" class="auth-input" placeholder="6-digit numerical PIN" maxlength="6" value="123456" required>
+              <input type="password" id="gate-reg-pin" class="auth-input" placeholder="Set a 6-digit numerical PIN" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>
             </div>
           </div>
 
@@ -511,7 +497,7 @@
               <span class="income-label">Cumulative income</span>
               <div class="income-value-wrap">
                 <span class="tether-badge-circle">₮</span>
-                <span class="income-amount" id="index-cumulative-income">546.12</span>
+                <span class="income-amount" id="index-cumulative-income">0.00</span>
                 <span class="income-currency">USDT</span>
               </div>
             </div>
@@ -788,7 +774,7 @@
               </div>
               <div class="form-group">
                 <label class="form-label">Withdrawal Security PIN</label>
-                <input type="password" id="withdraw-pin-input" class="form-input" placeholder="Default: 123456" maxlength="6">
+                <input type="password" id="withdraw-pin-input" class="form-input" placeholder="Enter your 6-digit security PIN" inputmode="numeric" maxlength="6">
               </div>
               <button class="btn-i-recharged" id="btn-submit-withdraw" style="margin-top: 10px;">Submit Withdrawal Request</button>
             </div>
@@ -1028,6 +1014,6 @@
 
   </div>
 
-  <script src="app.js?v=2.4"></script>
+  <script src="app.js?v=2.5"></script>
 </body>
 </html>
