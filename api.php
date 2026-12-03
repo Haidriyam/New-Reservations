@@ -132,6 +132,22 @@ $db->exec("
         created_by TEXT DEFAULT 'admin',
         created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS vip_upgrade_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        current_vip INTEGER NOT NULL DEFAULT 1,
+        requested_vip INTEGER NOT NULL DEFAULT 2,
+        user_balance REAL DEFAULT 0.00,
+        user_completed_orders INTEGER DEFAULT 0,
+        user_referrals INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'pending',
+        admin_notes TEXT DEFAULT '',
+        reviewed_by TEXT DEFAULT NULL,
+        created_at TEXT NOT NULL,
+        processed_at TEXT DEFAULT NULL,
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    );
 ");
 
 // Migration: Ensure role column in admins
@@ -194,7 +210,14 @@ $defaults = [
     'admin_secret_path' => '/secret-admin-portal-xyz',
     'referral_commission_l1' => '0.16',
     'referral_commission_l2' => '0.08',
-    'referral_commission_l3' => '0.04'
+    'referral_commission_l3' => '0.04',
+    'vip2_min_balance' => '500',
+    'vip2_min_orders' => '60',
+    'vip2_min_referrals' => '2',
+    'vip2_daily_tasks' => '70',
+    'vip2_commission_rate' => '0.008',
+    'vip2_max_profit' => '20.00',
+    'vip2_require_approval' => '1'
 ];
 $stmtCheckSetting = $db->prepare("SELECT value FROM system_settings WHERE key = ?");
 $stmtInsertSetting = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)");
@@ -443,6 +466,65 @@ function getJsonInput() {
     return json_decode($raw, true) ?? [];
 }
 
+function getSettingVal($db, $key, $default = '') {
+    $stmt = $db->prepare("SELECT value FROM system_settings WHERE key = ?");
+    $stmt->execute([$key]);
+    $val = $stmt->fetchColumn();
+    return ($val !== false && $val !== null && $val !== '') ? $val : $default;
+}
+
+function getVipTierConfig($db, $level) {
+    $lvl = max(1, min(5, intval($level)));
+    $map = [
+        1 => ['level' => 1, 'name' => 'VIP 1', 'daily_tasks' => intval(getSettingVal($db, 'default_daily_tasks', '60')), 'commission_rate' => floatval(getSettingVal($db, 'default_commission_rate', '0.006')), 'max_profit' => floatval(getSettingVal($db, 'default_max_profit', '10.00'))],
+        2 => ['level' => 2, 'name' => 'VIP 2', 'daily_tasks' => intval(getSettingVal($db, 'vip2_daily_tasks', '70')), 'commission_rate' => floatval(getSettingVal($db, 'vip2_commission_rate', '0.008')), 'max_profit' => floatval(getSettingVal($db, 'vip2_max_profit', '20.00'))],
+        3 => ['level' => 3, 'name' => 'VIP 3', 'daily_tasks' => 80, 'commission_rate' => 0.010, 'max_profit' => 35.00],
+        4 => ['level' => 4, 'name' => 'VIP 4', 'daily_tasks' => 90, 'commission_rate' => 0.012, 'max_profit' => 60.00],
+        5 => ['level' => 5, 'name' => 'VIP 5', 'daily_tasks' => 100, 'commission_rate' => 0.015, 'max_profit' => 100.00],
+    ];
+    return $map[$lvl];
+}
+
+function evaluateVip2Eligibility($db, $user) {
+    $minBal = floatval(getSettingVal($db, 'vip2_min_balance', '500'));
+    $minOrders = intval(getSettingVal($db, 'vip2_min_orders', '60'));
+    $minRefs = intval(getSettingVal($db, 'vip2_min_referrals', '2'));
+    $requireApproval = getSettingVal($db, 'vip2_require_approval', '1') !== '0';
+
+    $uid = intval($user['id']);
+    $stmtOrd = $db->prepare("SELECT COUNT(*) FROM orders WHERE user_id = ? AND status = 'completed'");
+    $stmtOrd->execute([$uid]);
+    $completedOrders = intval($stmtOrd->fetchColumn());
+
+    $stmtRef = $db->prepare("SELECT COUNT(*) FROM users WHERE invited_by = ? AND status = 'active'");
+    $stmtRef->execute([$user['invite_code']]);
+    $referrals = intval($stmtRef->fetchColumn());
+
+    $balance = floatval($user['balance'] ?? 0);
+    $balMet = $balance >= $minBal;
+    $ordersMet = $completedOrders >= $minOrders;
+    $refsMet = $referrals >= $minRefs;
+    $eligible = ($balMet && $ordersMet && $refsMet);
+
+    return [
+        'criteria' => [
+            'min_balance' => $minBal,
+            'min_orders' => $minOrders,
+            'min_referrals' => $minRefs,
+            'require_approval' => $requireApproval
+        ],
+        'progress' => [
+            'balance' => round($balance, 2),
+            'completed_orders' => $completedOrders,
+            'referrals' => $referrals,
+            'balance_met' => $balMet,
+            'orders_met' => $ordersMet,
+            'referrals_met' => $refsMet
+        ],
+        'eligible' => $eligible
+    ];
+}
+
 function generateRandomCode($len = 8) {
     $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     $res = '';
@@ -618,13 +700,14 @@ try {
             $myCode = generateRandomCode(8);
         }
 
+        $tierCfg = getVipTierConfig($db, $vipLevel);
         $now = date('Y-m-d H:i:s');
         $hash = password_hash($password, PASSWORD_BCRYPT);
         $insert = $db->prepare("
             INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, assigned_admin_id, assigned_admin_username, created_by_admin, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 60, 10.00, 0.00, ?, '', ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0.00, ?, '', ?, ?, ?, ?)
         ");
-        $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $vipLevel, $assignedAdminId, $assignedAdminName, $assignedAdminName, $now]);
+        $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipLevel, $assignedAdminId, $assignedAdminName, $assignedAdminName, $now]);
         $newUserId = $db->lastInsertId();
 
         if ($adminCodeId) {
@@ -827,7 +910,107 @@ try {
             'lucky_count' => intval($stats['lucky_count'] ?? 0),
             'team_profit' => $teamComm,
             'vip_level' => intval($user['vip_level']),
+            'vip_commission_rate' => getVipTierConfig($db, intval($user['vip_level']))['commission_rate'],
             'recent_profits' => $recentOrders
+        ]);
+        exit;
+    }
+
+    // ----------------- VIP TIER STATUS & VIP 2 UPGRADE REQUESTS -----------------
+    if ($method === 'GET' && $route === '/vip/status') {
+        $user = requireUserAuth($db, $JWT_SECRET);
+        $uid = intval($user['id']);
+        $currVip = intval($user['vip_level'] ?? 1);
+        $eval = evaluateVip2Eligibility($db, $user);
+
+        $stmtReqs = $db->prepare("SELECT id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at FROM vip_upgrade_requests WHERE user_id = ? ORDER BY id DESC LIMIT 20");
+        $stmtReqs->execute([$uid]);
+        $requests = $stmtReqs->fetchAll() ?: [];
+
+        $pendingReq = null;
+        foreach ($requests as $r) {
+            if ($r['status'] === 'pending') {
+                $pendingReq = $r;
+                break;
+            }
+        }
+
+        echo json_encode([
+            'success' => true,
+            'current_vip' => $currVip,
+            'current_tier' => getVipTierConfig($db, $currVip),
+            'vip2_tier' => getVipTierConfig($db, 2),
+            'criteria' => $eval['criteria'],
+            'progress' => $eval['progress'],
+            'eligible' => $eval['eligible'],
+            'pending_request' => $pendingReq,
+            'requests' => $requests
+        ]);
+        exit;
+    }
+
+    if ($method === 'POST' && $route === '/vip/request-upgrade') {
+        $user = requireUserAuth($db, $JWT_SECRET);
+        $uid = intval($user['id']);
+        $currVip = intval($user['vip_level'] ?? 1);
+
+        if ($currVip >= 2) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => "Your account is already at VIP {$currVip}."]);
+            exit;
+        }
+
+        $stmtPend = $db->prepare("SELECT id FROM vip_upgrade_requests WHERE user_id = ? AND status = 'pending' LIMIT 1");
+        $stmtPend->execute([$uid]);
+        if ($stmtPend->fetch()) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'You already have a pending VIP 2 upgrade request awaiting admin review.']);
+            exit;
+        }
+
+        $eval = evaluateVip2Eligibility($db, $user);
+        if (!$eval['eligible']) {
+            $missing = [];
+            $p = $eval['progress'];
+            $c = $eval['criteria'];
+            if (!$p['balance_met']) $missing[] = "Balance >= {$c['min_balance']} USDT (Current: {$p['balance']} USDT)";
+            if (!$p['orders_met']) $missing[] = "Completed Orders >= {$c['min_orders']} (Current: {$p['completed_orders']})";
+            if (!$p['referrals_met']) $missing[] = "Active Referrals >= {$c['min_referrals']} (Current: {$p['referrals']})";
+            http_response_code(400);
+            echo json_encode([
+                'success' => false,
+                'code' => 'CRITERIA_NOT_MET',
+                'message' => 'VIP 2 criteria not yet met: ' . implode('; ', $missing)
+            ]);
+            exit;
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $p = $eval['progress'];
+        $requireApproval = $eval['criteria']['require_approval'];
+
+        if (!$requireApproval) {
+            $vip2 = getVipTierConfig($db, 2);
+            $db->prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at) VALUES (?, ?, 2, ?, ?, ?, 'approved', 'Auto-approved upon meeting VIP 2 criteria', 'system', ?, ?)")
+               ->execute([$uid, $currVip, $p['balance'], $p['completed_orders'], $p['referrals'], $now, $now]);
+            $db->prepare("UPDATE users SET vip_level = 2, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
+               ->execute([$vip2['daily_tasks'], $vip2['max_profit'], $uid]);
+
+            echo json_encode([
+                'success' => true,
+                'auto_approved' => true,
+                'message' => "Congratulations! Your account has been upgraded to VIP 2 ({$vip2['daily_tasks']} daily tasks, " . ($vip2['commission_rate'] * 100) . "% commission)."
+            ]);
+            exit;
+        }
+
+        $db->prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, created_at) VALUES (?, ?, 2, ?, ?, ?, 'pending', ?)")
+           ->execute([$uid, $currVip, $p['balance'], $p['completed_orders'], $p['referrals'], $now]);
+
+        echo json_encode([
+            'success' => true,
+            'auto_approved' => false,
+            'message' => 'VIP 2 upgrade request submitted! Awaiting administrator verification and approval.'
         ]);
         exit;
     }
@@ -1285,6 +1468,11 @@ try {
             JOIN users u ON l.user_id = u.id 
             WHERE l.is_active = 1 AND {$whereUser}
         ")->fetchColumn();
+        $pendingVip = $db->query("
+            SELECT COUNT(*) FROM vip_upgrade_requests vr
+            JOIN users u ON vr.user_id = u.id
+            WHERE vr.status = 'pending' AND {$whereUser}
+        ")->fetchColumn();
 
         if ($admin['role'] === 'superadmin') {
             $activeTokens = $db->query("SELECT COUNT(*) FROM admin_invite_codes WHERE status = 'active'")->fetchColumn();
@@ -1304,7 +1492,8 @@ try {
                 'pending_withdrawals' => intval($pendingWithdrawals),
                 'completed_orders' => intval($completedOrders),
                 'active_lucky_triggers' => intval($activeLucky),
-                'active_tokens' => intval($activeTokens)
+                'active_tokens' => intval($activeTokens),
+                'pending_vip_requests' => intval($pendingVip)
             ]
         ]);
         exit;
@@ -1719,6 +1908,149 @@ try {
         }
         $db->prepare("DELETE FROM lucky_order_triggers WHERE id = ?")->execute([$trigId]);
         echo json_encode(['success' => true, 'message' => 'Trigger deleted.']);
+        exit;
+    }
+
+    // Admin Direct Set VIP Tier for Any User
+    if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/set-vip$#', $route, $m)) {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
+        $uid = intval($m[1]);
+        $stmtUser = $db->prepare("SELECT * FROM users WHERE id = ?");
+        $stmtUser->execute([$uid]);
+        $targetUser = $stmtUser->fetch();
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'User not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $targetUser)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage VIP level for your assigned clients.']);
+            exit;
+        }
+
+        $body = getJsonInput();
+        $newVip = max(1, min(5, intval($body['vip_level'] ?? 1)));
+        $tierCfg = getVipTierConfig($db, $newVip);
+        $dailyTasks = isset($body['max_daily_tasks']) && intval($body['max_daily_tasks']) > 0 ? intval($body['max_daily_tasks']) : $tierCfg['daily_tasks'];
+        $maxProfit = isset($body['max_profit']) && floatval($body['max_profit']) >= 0 ? floatval($body['max_profit']) : $tierCfg['max_profit'];
+
+        $db->prepare("UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
+           ->execute([$newVip, $dailyTasks, $maxProfit, $uid]);
+
+        if ($newVip >= 2) {
+            $now = date('Y-m-d H:i:s');
+            $db->prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE user_id = ? AND status = 'pending'")
+               ->execute(["Upgraded directly to VIP {$newVip} by {$admin['username']}", $admin['username'], $now, $uid]);
+        }
+
+        echo json_encode([
+            'success' => true,
+            'message' => "{$targetUser['username']} updated to VIP {$newVip} ({$dailyTasks} daily tasks, max profit \${$maxProfit})."
+        ]);
+        exit;
+    }
+
+    // Admin VIP 2 Criteria & Config
+    if ($method === 'GET' && $route === '/admin/vip-config') {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
+        echo json_encode([
+            'success' => true,
+            'caller_role' => $admin['role'],
+            'config' => [
+                'vip2_min_balance' => floatval(getSettingVal($db, 'vip2_min_balance', '500')),
+                'vip2_min_orders' => intval(getSettingVal($db, 'vip2_min_orders', '60')),
+                'vip2_min_referrals' => intval(getSettingVal($db, 'vip2_min_referrals', '2')),
+                'vip2_daily_tasks' => intval(getSettingVal($db, 'vip2_daily_tasks', '70')),
+                'vip2_commission_rate' => floatval(getSettingVal($db, 'vip2_commission_rate', '0.008')),
+                'vip2_max_profit' => floatval(getSettingVal($db, 'vip2_max_profit', '20.00')),
+                'vip2_require_approval' => getSettingVal($db, 'vip2_require_approval', '1')
+            ]
+        ]);
+        exit;
+    }
+
+    if ($method === 'POST' && $route === '/admin/vip-config') {
+        requireAdminAuth($db, $JWT_SECRET, ['superadmin']);
+        $body = getJsonInput();
+        $allowedKeys = ['vip2_min_balance', 'vip2_min_orders', 'vip2_min_referrals', 'vip2_daily_tasks', 'vip2_commission_rate', 'vip2_max_profit', 'vip2_require_approval'];
+        $stmt = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)");
+        foreach ($allowedKeys as $k) {
+            if (isset($body[$k])) {
+                $stmt->execute([$k, strval($body[$k])]);
+            }
+        }
+        echo json_encode(['success' => true, 'message' => 'VIP 2 criteria and reward settings updated!']);
+        exit;
+    }
+
+    // Admin VIP Upgrade Requests Queue
+    if ($method === 'GET' && $route === '/admin/vip-requests') {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
+        $filter = getAdminUserFilterSql($admin, 'u');
+        $stmt = $db->query("
+            SELECT vr.*, u.username, u.balance as live_balance, u.vip_level as live_vip, u.invite_code, u.completed_tasks, u.max_daily_tasks
+            FROM vip_upgrade_requests vr
+            JOIN users u ON vr.user_id = u.id
+            WHERE {$filter}
+            ORDER BY CASE WHEN vr.status = 'pending' THEN 0 ELSE 1 END, vr.id DESC
+        ");
+        $rows = $stmt->fetchAll() ?: [];
+        foreach ($rows as &$row) {
+            $eval = evaluateVip2Eligibility($db, ['id' => $row['user_id'], 'balance' => $row['live_balance'], 'invite_code' => $row['invite_code']]);
+            $row['live_eligible'] = $eval['eligible'];
+            $row['live_orders'] = $eval['progress']['completed_orders'];
+            $row['live_referrals'] = $eval['progress']['referrals'];
+        }
+        echo json_encode(['success' => true, 'requests' => $rows]);
+        exit;
+    }
+
+    if ($method === 'POST' && preg_match('#^/admin/vip-requests/(\d+)/process$#', $route, $m)) {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
+        $reqId = intval($m[1]);
+        $stmt = $db->prepare("
+            SELECT vr.*, u.username, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.invited_by
+            FROM vip_upgrade_requests vr
+            JOIN users u ON vr.user_id = u.id
+            WHERE vr.id = ?
+        ");
+        $stmt->execute([$reqId]);
+        $vipReq = $stmt->fetch();
+        if (!$vipReq) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'VIP upgrade request not found.']);
+            exit;
+        }
+        if (!canAdminAccessUser($admin, $vipReq)) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied. You can only review VIP requests for your assigned clients.']);
+            exit;
+        }
+        if ($vipReq['status'] !== 'pending') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'This VIP request has already been processed.']);
+            exit;
+        }
+
+        $body = getJsonInput();
+        $action = $body['action'] ?? 'approve';
+        $notes = trim($body['notes'] ?? '');
+        $now = date('Y-m-d H:i:s');
+
+        if ($action === 'approve') {
+            $targetVip = intval($vipReq['requested_vip'] ?? 2);
+            $tierCfg = getVipTierConfig($db, $targetVip);
+            $db->prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ?")
+               ->execute([$notes ?: "Approved for VIP {$targetVip}", $admin['username'], $now, $reqId]);
+            $db->prepare("UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
+               ->execute([$targetVip, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipReq['user_id']]);
+            echo json_encode(['success' => true, 'message' => "Approved! {$vipReq['username']} is now VIP {$targetVip} ({$tierCfg['daily_tasks']} daily tasks)."]);
+        } else {
+            $db->prepare("UPDATE vip_upgrade_requests SET status = 'rejected', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ?")
+               ->execute([$notes ?: 'Requirements not verified', $admin['username'], $now, $reqId]);
+            echo json_encode(['success' => true, 'message' => "VIP upgrade request for {$vipReq['username']} rejected."]);
+        }
         exit;
     }
 

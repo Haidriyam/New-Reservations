@@ -57,6 +57,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
           Users Management
         </div>
+        <div class="nav-link" data-section="vip-control">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 7h7l-5.5 4.5 2 7L12 16l-6.5 4.5 2-7L2 9h7z"></path></svg>
+          VIP 2 &amp; Tier Control
+        </div>
         <div class="nav-link" data-section="invite-codes">
           <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
           Code & Token Generator
@@ -135,6 +139,10 @@
               <div class="stat-label">ACTIVE VIP TOKENS</div>
               <div class="stat-value" id="stat-active-tokens" style="color: #38bdf8;">0</div>
             </div>
+            <div class="stat-card">
+              <div class="stat-label">PENDING VIP REQUESTS</div>
+              <div class="stat-value" id="stat-pending-vip" style="color: #facc15;">0</div>
+            </div>
           </div>
         </section>
 
@@ -173,6 +181,81 @@
           </div>
         </section>
 
+        <!-- 2.5 VIP 2 CRITERIA & UPGRADE APPROVALS -->
+        <section id="sec-vip-control" class="admin-section" style="display: none;">
+          <div style="background: var(--admin-card); border: 1px solid var(--admin-card-border); border-radius: 12px; padding: 22px; margin-bottom: 24px;">
+            <h3 style="font-size: 16px; font-weight: 700; color: #facc15; margin-bottom: 6px;">👑 VIP 2 Qualification Criteria &amp; Tier Rules</h3>
+            <p style="font-size: 13px; color: var(--admin-text-muted); margin-bottom: 16px;">
+              Define the exact requirements clients must meet to apply for VIP 2, the unlocked task/commission rewards, and whether administrator approval is mandatory.
+            </p>
+            <div id="vip-config-ro-notice" style="display:none; padding: 8px 12px; border-radius: 8px; background: rgba(245, 158, 11, 0.12); color: #fcd34d; font-size: 12px; margin-bottom: 14px;">
+              View-only: Only Superadmin can modify global VIP 2 qualification rules. You can still review and approve/reject your assigned clients' requests below.
+            </div>
+            <form id="form-vip-config">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px;">
+                <div class="admin-form-group">
+                  <label class="admin-form-label">Min Balance Required (USDT)</label>
+                  <input type="number" id="vip2-min-balance" class="admin-form-input" step="0.01" min="0" required>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">Min Completed Orders</label>
+                  <input type="number" id="vip2-min-orders" class="admin-form-input" min="0" required>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">Min Active Referrals</label>
+                  <input type="number" id="vip2-min-referrals" class="admin-form-input" min="0" required>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">VIP 2 Daily Task Quota</label>
+                  <input type="number" id="vip2-daily-tasks" class="admin-form-input" min="1" required>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">VIP 2 Commission Rate (e.g. 0.008 = 0.8%)</label>
+                  <input type="number" id="vip2-commission-rate" class="admin-form-input" step="0.001" min="0.001" required>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">VIP 2 Max Cycle Profit ($USD)</label>
+                  <input type="number" id="vip2-max-profit" class="admin-form-input" step="0.01" min="1" required>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">Approval Workflow</label>
+                  <select id="vip2-require-approval" class="admin-form-select">
+                    <option value="1">Require Admin Approval (Recommended)</option>
+                    <option value="0">Auto-Approve When Criteria Met</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" id="btn-save-vip-config" class="btn-sm btn-primary-sm" style="height: 40px; padding: 0 22px; font-size: 13.5px; margin-top: 10px;">
+                Save VIP 2 Rules
+              </button>
+            </form>
+          </div>
+
+          <div class="card-table-wrapper">
+            <div class="card-table-header">
+              <h3>VIP 2 Upgrade Applications &amp; Approval Queue</h3>
+              <button class="btn-sm btn-primary-sm" onclick="loadVipControlSection()">Refresh</button>
+            </div>
+            <div style="overflow-x: auto;">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>User</th>
+                    <th>Upgrade</th>
+                    <th>Live Eligibility</th>
+                    <th>Snapshot (Bal / Ord / Ref)</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-vip-requests-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <!-- 3. INVITATION CODES & TOKENS GENERATOR -->
         <section id="sec-invite-codes" class="admin-section" style="display: none;">
           <div style="background: var(--admin-card); border: 1px solid var(--admin-card-border); border-radius: 12px; padding: 22px; margin-bottom: 24px;">
@@ -205,6 +288,8 @@
                     <option value="1">VIP 1 (60 tasks, 0.6%)</option>
                     <option value="2">VIP 2 (70 tasks, 0.8%)</option>
                     <option value="3">VIP 3 (80 tasks, 1.0%)</option>
+                    <option value="4">VIP 4 (90 tasks, 1.2%)</option>
+                    <option value="5">VIP 5 (100 tasks, 1.5%)</option>
                   </select>
                 </div>
               </div>
@@ -578,6 +663,8 @@
               <option value="1">VIP 1</option>
               <option value="2">VIP 2</option>
               <option value="3">VIP 3</option>
+              <option value="4">VIP 4</option>
+              <option value="5">VIP 5</option>
             </select>
           </div>
           <div class="admin-form-group">
@@ -758,6 +845,43 @@
     </div>
   </div>
 
-  <script src="admin.js?v=2.4"></script>
+  <!-- 7. Set User VIP Tier Modal -->
+  <div class="admin-modal-overlay" id="modal-set-vip">
+    <div class="admin-modal-box">
+      <div class="admin-modal-header">
+        <span>👑 Set VIP Tier &amp; Limits</span>
+        <button onclick="closeModal('modal-set-vip')" style="background:none; border:none; color:#fff; font-size:18px; cursor:pointer;">✕</button>
+      </div>
+      <div class="admin-form-group">
+        <label class="admin-form-label">Target User: <strong id="vip-modal-username" style="color: #facc15;">-</strong></label>
+      </div>
+      <div class="admin-form-group">
+        <label class="admin-form-label">VIP Level</label>
+        <select id="vip-modal-level" class="admin-form-select">
+          <option value="1">VIP 1 (60 tasks, $10 max profit)</option>
+          <option value="2">VIP 2 (70 tasks, $20 max profit)</option>
+          <option value="3">VIP 3 (80 tasks, $35 max profit)</option>
+          <option value="4">VIP 4 (90 tasks, $60 max profit)</option>
+          <option value="5">VIP 5 (100 tasks, $100 max profit)</option>
+        </select>
+      </div>
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
+        <div class="admin-form-group">
+          <label class="admin-form-label">Daily Task Limit</label>
+          <input type="number" id="vip-modal-tasks" class="admin-form-input" min="1">
+        </div>
+        <div class="admin-form-group">
+          <label class="admin-form-label">Max Cycle Profit ($USD)</label>
+          <input type="number" id="vip-modal-profit" class="admin-form-input" step="0.01" min="0">
+        </div>
+      </div>
+      <div class="admin-modal-footer">
+        <button class="btn-sm btn-secondary-sm" onclick="closeModal('modal-set-vip')">Cancel</button>
+        <button class="btn-sm btn-primary-sm" id="btn-confirm-set-vip">Save VIP Tier</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="admin.js?v=2.5"></script>
 </body>
 </html>

@@ -42,6 +42,39 @@ function getSetting(key, defaultValue = '') {
   return row ? row.value : defaultValue;
 }
 
+function getVipTierConfig(level) {
+  const lvl = Math.max(1, Math.min(5, parseInt(level || 1, 10)));
+  const map = {
+    1: { level: 1, name: 'VIP 1', daily_tasks: parseInt(getSetting('default_daily_tasks', '60'), 10), commission_rate: parseFloat(getSetting('default_commission_rate', '0.006')), max_profit: parseFloat(getSetting('default_max_profit', '10.00')) },
+    2: { level: 2, name: 'VIP 2', daily_tasks: parseInt(getSetting('vip2_daily_tasks', '70'), 10), commission_rate: parseFloat(getSetting('vip2_commission_rate', '0.008')), max_profit: parseFloat(getSetting('vip2_max_profit', '20.00')) },
+    3: { level: 3, name: 'VIP 3', daily_tasks: 80, commission_rate: 0.010, max_profit: 35.00 },
+    4: { level: 4, name: 'VIP 4', daily_tasks: 90, commission_rate: 0.012, max_profit: 60.00 },
+    5: { level: 5, name: 'VIP 5', daily_tasks: 100, commission_rate: 0.015, max_profit: 100.00 }
+  };
+  return map[lvl];
+}
+
+function evaluateVip2Eligibility(user) {
+  const minBal = parseFloat(getSetting('vip2_min_balance', '500'));
+  const minOrders = parseInt(getSetting('vip2_min_orders', '60'), 10);
+  const minRefs = parseInt(getSetting('vip2_min_referrals', '2'), 10);
+  const requireApproval = getSetting('vip2_require_approval', '1') !== '0';
+
+  const completedOrders = db.prepare("SELECT COUNT(*) as c FROM orders WHERE user_id = ? AND status = 'completed'").get(user.id).c;
+  const referrals = db.prepare("SELECT COUNT(*) as c FROM users WHERE invited_by = ? AND status = 'active'").get(user.invite_code).c;
+  const balance = parseFloat(user.balance || 0);
+
+  const balanceMet = balance >= minBal;
+  const ordersMet = completedOrders >= minOrders;
+  const referralsMet = referrals >= minRefs;
+
+  return {
+    criteria: { min_balance: minBal, min_orders: minOrders, min_referrals: minRefs, require_approval: requireApproval },
+    progress: { balance: +balance.toFixed(2), completed_orders: completedOrders, referrals, balance_met: balanceMet, orders_met: ordersMet, referrals_met: referralsMet },
+    eligible: balanceMet && ordersMet && referralsMet
+  };
+}
+
 function generateInviteCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
@@ -253,6 +286,54 @@ app.post('/api/user/change-password', authMiddleware, (req, res) => {
   }
 
   res.json({ success: true, message: 'Security credentials updated successfully!' });
+});
+
+// -------------------------------------------------------------
+// VIP TIER STATUS & VIP 2 UPGRADE REQUESTS
+// -------------------------------------------------------------
+app.get('/api/vip/status', authMiddleware, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const currVip = parseInt(user.vip_level || 1, 10);
+  const evalRes = evaluateVip2Eligibility(user);
+  const requests = db.prepare('SELECT * FROM vip_upgrade_requests WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(user.id);
+  const pendingReq = requests.find(r => r.status === 'pending') || null;
+  res.json({
+    success: true,
+    current_vip: currVip,
+    current_tier: getVipTierConfig(currVip),
+    vip2_tier: getVipTierConfig(2),
+    criteria: evalRes.criteria,
+    progress: evalRes.progress,
+    eligible: evalRes.eligible,
+    pending_request: pendingReq,
+    requests
+  });
+});
+
+app.post('/api/vip/request-upgrade', authMiddleware, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const currVip = parseInt(user.vip_level || 1, 10);
+  if (currVip >= 2) {
+    return res.status(400).json({ success: false, message: `Your account is already at VIP ${currVip}.` });
+  }
+  const existingPend = db.prepare("SELECT id FROM vip_upgrade_requests WHERE user_id = ? AND status = 'pending' LIMIT 1").get(user.id);
+  if (existingPend) {
+    return res.status(400).json({ success: false, message: 'You already have a pending VIP 2 upgrade request awaiting admin review.' });
+  }
+  const evalRes = evaluateVip2Eligibility(user);
+  if (!evalRes.eligible) {
+    return res.status(400).json({ success: false, code: 'CRITERIA_NOT_MET', message: 'VIP 2 criteria not yet met.' });
+  }
+  const now = new Date().toISOString();
+  const p = evalRes.progress;
+  if (!evalRes.criteria.require_approval) {
+    const vip2 = getVipTierConfig(2);
+    db.prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at) VALUES (?, ?, 2, ?, ?, ?, 'approved', 'Auto-approved upon meeting VIP 2 criteria', 'system', ?, ?)").run(user.id, currVip, p.balance, p.completed_orders, p.referrals, now, now);
+    db.prepare('UPDATE users SET vip_level = 2, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(vip2.daily_tasks, vip2.max_profit, user.id);
+    return res.json({ success: true, auto_approved: true, message: 'Congratulations! Your account has been upgraded to VIP 2.' });
+  }
+  db.prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, created_at) VALUES (?, ?, 2, ?, ?, ?, 'pending', ?)").run(user.id, currVip, p.balance, p.completed_orders, p.referrals, now);
+  res.json({ success: true, auto_approved: false, message: 'VIP 2 upgrade request submitted! Awaiting administrator verification and approval.' });
 });
 
 // -------------------------------------------------------------
@@ -971,6 +1052,80 @@ app.post('/api/admin/users/:id/adjust-balance', adminAuthMiddleware, (req, res) 
     success: true,
     message: `User ${user.username} balance adjusted by ${delta > 0 ? '+' : ''}${delta} USDT. New balance: ${newBalance} USDT.`
   });
+});
+
+// Admin Direct Set VIP Tier
+app.post('/api/admin/users/:id/set-vip', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent', 'operations'), (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+  const newVip = Math.max(1, Math.min(5, parseInt(req.body.vip_level || 1, 10)));
+  const tierCfg = getVipTierConfig(newVip);
+  const dailyTasks = parseInt(req.body.max_daily_tasks || tierCfg.daily_tasks, 10);
+  const maxProfit = req.body.max_profit !== undefined ? parseFloat(req.body.max_profit) : tierCfg.max_profit;
+  db.prepare('UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(newVip, dailyTasks, maxProfit, user.id);
+  if (newVip >= 2) {
+    const now = new Date().toISOString();
+    db.prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE user_id = ? AND status = 'pending'").run(`Upgraded directly to VIP ${newVip} by ${req.admin.username}`, req.admin.username, now, user.id);
+  }
+  res.json({ success: true, message: `${user.username} updated to VIP ${newVip}.` });
+});
+
+app.get('/api/admin/vip-config', adminAuthMiddleware, (req, res) => {
+  res.json({
+    success: true,
+    caller_role: req.admin.role,
+    config: {
+      vip2_min_balance: parseFloat(getSetting('vip2_min_balance', '500')),
+      vip2_min_orders: parseInt(getSetting('vip2_min_orders', '60'), 10),
+      vip2_min_referrals: parseInt(getSetting('vip2_min_referrals', '2'), 10),
+      vip2_daily_tasks: parseInt(getSetting('vip2_daily_tasks', '70'), 10),
+      vip2_commission_rate: parseFloat(getSetting('vip2_commission_rate', '0.008')),
+      vip2_max_profit: parseFloat(getSetting('vip2_max_profit', '20.00')),
+      vip2_require_approval: getSetting('vip2_require_approval', '1')
+    }
+  });
+});
+
+app.post('/api/admin/vip-config', adminAuthMiddleware, requireRole('superadmin'), (req, res) => {
+  const keys = ['vip2_min_balance', 'vip2_min_orders', 'vip2_min_referrals', 'vip2_daily_tasks', 'vip2_commission_rate', 'vip2_max_profit', 'vip2_require_approval'];
+  const upsert = db.prepare('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)');
+  for (const k of keys) {
+    if (req.body[k] !== undefined) upsert.run(k, String(req.body[k]));
+  }
+  res.json({ success: true, message: 'VIP 2 criteria and reward settings updated!' });
+});
+
+app.get('/api/admin/vip-requests', adminAuthMiddleware, (req, res) => {
+  const rows = db.prepare(`
+    SELECT vr.*, u.username, u.balance as live_balance, u.vip_level as live_vip, u.invite_code, u.completed_tasks, u.max_daily_tasks
+    FROM vip_upgrade_requests vr
+    JOIN users u ON vr.user_id = u.id
+    ORDER BY CASE WHEN vr.status = 'pending' THEN 0 ELSE 1 END, vr.id DESC
+  `).all();
+  for (const row of rows) {
+    const evalRes = evaluateVip2Eligibility({ id: row.user_id, balance: row.live_balance, invite_code: row.invite_code });
+    row.live_eligible = evalRes.eligible;
+    row.live_orders = evalRes.progress.completed_orders;
+    row.live_referrals = evalRes.progress.referrals;
+  }
+  res.json({ success: true, requests: rows });
+});
+
+app.post('/api/admin/vip-requests/:id/process', adminAuthMiddleware, (req, res) => {
+  const vipReq = db.prepare('SELECT vr.*, u.username FROM vip_upgrade_requests vr JOIN users u ON vr.user_id = u.id WHERE vr.id = ?').get(req.params.id);
+  if (!vipReq) return res.status(404).json({ success: false, message: 'VIP upgrade request not found.' });
+  if (vipReq.status !== 'pending') return res.status(400).json({ success: false, message: 'Already processed.' });
+  const { action, notes } = req.body;
+  const now = new Date().toISOString();
+  if (action === 'approve') {
+    const targetVip = parseInt(vipReq.requested_vip || 2, 10);
+    const tierCfg = getVipTierConfig(targetVip);
+    db.prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ?").run(notes || `Approved for VIP ${targetVip}`, req.admin.username, now, vipReq.id);
+    db.prepare('UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(targetVip, tierCfg.daily_tasks, tierCfg.max_profit, vipReq.user_id);
+    return res.json({ success: true, message: `Approved! ${vipReq.username} is now VIP ${targetVip}.` });
+  }
+  db.prepare("UPDATE vip_upgrade_requests SET status = 'rejected', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ?").run(notes || 'Requirements not verified', req.admin.username, now, vipReq.id);
+  res.json({ success: true, message: `VIP upgrade request for ${vipReq.username} rejected.` });
 });
 
 // Adjust tasks

@@ -123,6 +123,22 @@ function initDatabase() {
       created_by TEXT DEFAULT 'admin',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS vip_upgrade_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      current_vip INTEGER NOT NULL DEFAULT 1,
+      requested_vip INTEGER NOT NULL DEFAULT 2,
+      user_balance REAL DEFAULT 0.00,
+      user_completed_orders INTEGER DEFAULT 0,
+      user_referrals INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'pending',
+      admin_notes TEXT DEFAULT '',
+      reviewed_by TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL,
+      processed_at TEXT DEFAULT NULL,
+      FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    );
   `);
 
   // Migration: Ensure role column exists in admins table
@@ -182,6 +198,13 @@ function initDatabase() {
     referral_commission_l1: '0.16',
     referral_commission_l2: '0.08',
     referral_commission_l3: '0.04',
+    vip2_min_balance: '500',
+    vip2_min_orders: '60',
+    vip2_min_referrals: '2',
+    vip2_daily_tasks: '70',
+    vip2_commission_rate: '0.008',
+    vip2_max_profit: '20.00',
+    vip2_require_approval: '1',
     announcement: 'Welcome to Review Robot platform! Complete daily product reviews to earn high USDT commissions.'
   };
 

@@ -154,6 +154,7 @@ function switchAdminSection(secName) {
   const titles = {
     overview: 'Dashboard Overview',
     users: 'Users Management & Task Controls',
+    'vip-control': 'VIP 2 & Tier Control',
     'invite-codes': 'Code & Token Generator',
     'lucky-orders': 'Lucky Orders Injector',
     recharges: 'Recharge Approvals',
@@ -166,6 +167,7 @@ function switchAdminSection(secName) {
 
   if (secName === 'overview') loadDashboardStats();
   if (secName === 'users') loadUsersTable();
+  if (secName === 'vip-control') loadVipControlSection();
   if (secName === 'invite-codes') loadInviteCodesTable();
   if (secName === 'lucky-orders') loadLuckyOrdersSection();
   if (secName === 'recharges') loadRechargesTable();
@@ -193,6 +195,8 @@ async function loadDashboardStats() {
     document.getElementById('stat-active-lucky').textContent = data.stats.active_lucky_triggers;
     const elTokens = document.getElementById('stat-active-tokens');
     if (elTokens) elTokens.textContent = data.stats.active_tokens || 0;
+    const elVip = document.getElementById('stat-pending-vip');
+    if (elVip) elVip.textContent = data.stats.pending_vip_requests || 0;
   }
 }
 
@@ -274,6 +278,7 @@ async function loadUsersTable() {
           <td>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button class="btn-sm btn-info-sm" style="background:#0284c7; color:#fff;" onclick="viewUserTasks(${u.id}, '${u.username}')">📋 Tasks</button>
+              <button class="btn-sm" style="background:#ca8a04; color:#fff;" onclick="openSetVipModal(${u.id}, '${u.username}', ${u.vip_level || 1}, ${u.max_daily_tasks || 60}, ${u.max_profit || 10})">👑 VIP</button>
               <button class="btn-sm btn-primary-sm" onclick="openAdjustBalModal(${u.id}, '${u.username}', ${u.balance})">± Bal</button>
               <button class="btn-sm btn-success-sm" style="background:#10b981; color:#fff;" onclick="openCreditCommModal(${u.id}, '${u.username}')">+ Comm</button>
               <button class="btn-sm btn-warning-sm" style="background:#f59e0b; color:#fff;" onclick="prepareLuckyOrderForUser(${u.id})">✨ Lucky</button>
@@ -485,6 +490,159 @@ window.toggleUserStatus = async function(id) {
 
 window.closeModal = function(modalId) {
   document.getElementById(modalId).classList.remove('active');
+};
+
+// -------------------------------------------------------------
+// 2.5 VIP 2 CRITERIA, REQUESTS & DIRECT USER TIER CONTROL
+// -------------------------------------------------------------
+const VIP_TIER_DEFAULTS = {
+  1: { tasks: 60, profit: 10 },
+  2: { tasks: 70, profit: 20 },
+  3: { tasks: 80, profit: 35 },
+  4: { tasks: 90, profit: 60 },
+  5: { tasks: 100, profit: 100 }
+};
+
+window.openSetVipModal = function(userId, username, currVip, currTasks, currProfit) {
+  adminState.activeUserId = userId;
+  document.getElementById('vip-modal-username').textContent = username;
+  document.getElementById('vip-modal-level').value = String(currVip || 1);
+  document.getElementById('vip-modal-tasks').value = currTasks || 60;
+  document.getElementById('vip-modal-profit').value = parseFloat(currProfit || 10).toFixed(2);
+  document.getElementById('modal-set-vip').classList.add('active');
+};
+
+document.getElementById('vip-modal-level')?.addEventListener('change', (e) => {
+  const def = VIP_TIER_DEFAULTS[parseInt(e.target.value, 10)] || VIP_TIER_DEFAULTS[1];
+  document.getElementById('vip-modal-tasks').value = def.tasks;
+  document.getElementById('vip-modal-profit').value = def.profit.toFixed(2);
+});
+
+document.getElementById('btn-confirm-set-vip')?.addEventListener('click', async () => {
+  const payload = {
+    vip_level: parseInt(document.getElementById('vip-modal-level').value, 10),
+    max_daily_tasks: parseInt(document.getElementById('vip-modal-tasks').value, 10),
+    max_profit: parseFloat(document.getElementById('vip-modal-profit').value)
+  };
+  const data = await adminApi(`/users/${adminState.activeUserId}/set-vip`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (data.success) {
+    alert(data.message);
+    closeModal('modal-set-vip');
+    loadUsersTable();
+    loadDashboardStats();
+  } else {
+    alert(data.message || 'Failed to update VIP tier.');
+  }
+});
+
+async function loadVipControlSection() {
+  const [cfgRes, reqRes] = await Promise.all([
+    adminApi('/vip-config'),
+    adminApi('/vip-requests')
+  ]);
+
+  if (cfgRes && cfgRes.success && cfgRes.config) {
+    const c = cfgRes.config;
+    document.getElementById('vip2-min-balance').value = c.vip2_min_balance;
+    document.getElementById('vip2-min-orders').value = c.vip2_min_orders;
+    document.getElementById('vip2-min-referrals').value = c.vip2_min_referrals;
+    document.getElementById('vip2-daily-tasks').value = c.vip2_daily_tasks;
+    document.getElementById('vip2-commission-rate').value = c.vip2_commission_rate;
+    document.getElementById('vip2-max-profit').value = c.vip2_max_profit;
+    document.getElementById('vip2-require-approval').value = String(c.vip2_require_approval);
+
+    const isSuper = (cfgRes.caller_role || adminState.admin?.role) === 'superadmin';
+    const roEl = document.getElementById('vip-config-ro-notice');
+    const saveBtn = document.getElementById('btn-save-vip-config');
+    if (roEl) roEl.style.display = isSuper ? 'none' : 'block';
+    if (saveBtn) saveBtn.style.display = isSuper ? 'inline-block' : 'none';
+  }
+
+  const tbody = document.getElementById('admin-vip-requests-body');
+  if (tbody && reqRes && reqRes.success) {
+    const list = reqRes.requests || [];
+    if (list.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:20px; color:#94a3b8;">No VIP upgrade requests found</td></tr>`;
+    } else {
+      tbody.innerHTML = list.map(r => `
+        <tr>
+          <td>#${r.id}</td>
+          <td>
+            <strong style="color:#fff;">${r.username}</strong>
+            <div style="font-size:11px; color:#94a3b8;">Live: VIP ${r.live_vip} · ${parseFloat(r.live_balance || 0).toFixed(2)} USDT</div>
+          </td>
+          <td><strong>VIP ${r.current_vip} → VIP ${r.requested_vip}</strong></td>
+          <td>
+            <span class="badge-status ${r.live_eligible ? 'badge-active' : 'badge-suspended'}">
+              ${r.live_eligible ? '✓ Criteria Met' : '⚠ Below Criteria'}
+            </span>
+            <div style="font-size:11px; color:#94a3b8; margin-top:3px;">Ord: ${r.live_orders} · Ref: ${r.live_referrals}</div>
+          </td>
+          <td style="font-size:12px; color:#cbd5e1;">
+            Bal: ${parseFloat(r.user_balance || 0).toFixed(2)}<br>
+            Ord: ${r.user_completed_orders || 0} · Ref: ${r.user_referrals || 0}
+          </td>
+          <td style="font-size:12px; color:#94a3b8;">${(r.created_at || '').slice(0, 16)}</td>
+          <td><span class="badge-status badge-${r.status}">${r.status}</span></td>
+          <td>
+            ${r.status === 'pending' ? `
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button class="btn-sm btn-success-sm" onclick="processVipRequest(${r.id}, 'approve')">Approve VIP ${r.requested_vip}</button>
+                <button class="btn-sm btn-danger-sm" onclick="processVipRequest(${r.id}, 'reject')">Reject</button>
+              </div>
+            ` : `
+              <div style="font-size:11.5px; color:#94a3b8;">
+                <div>${r.reviewed_by ? 'By ' + r.reviewed_by : 'Processed'}</div>
+                ${r.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${r.admin_notes}</div>` : ''}
+              </div>
+            `}
+          </td>
+        </tr>
+      `).join('');
+    }
+  }
+}
+
+document.getElementById('form-vip-config')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = {
+    vip2_min_balance: document.getElementById('vip2-min-balance').value,
+    vip2_min_orders: document.getElementById('vip2-min-orders').value,
+    vip2_min_referrals: document.getElementById('vip2-min-referrals').value,
+    vip2_daily_tasks: document.getElementById('vip2-daily-tasks').value,
+    vip2_commission_rate: document.getElementById('vip2-commission-rate').value,
+    vip2_max_profit: document.getElementById('vip2-max-profit').value,
+    vip2_require_approval: document.getElementById('vip2-require-approval').value
+  };
+  const data = await adminApi('/vip-config', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+  if (data.success) {
+    alert(data.message);
+    loadVipControlSection();
+  } else {
+    alert(data.message || 'Failed to save VIP 2 rules.');
+  }
+});
+
+window.processVipRequest = async function(id, action) {
+  const notes = prompt(`Enter admin notes for ${action}:`, action === 'approve' ? 'Criteria verified, upgraded to VIP 2' : 'Qualification criteria not met');
+  if (notes === null) return;
+  const data = await adminApi(`/vip-requests/${id}/process`, {
+    method: 'POST',
+    body: JSON.stringify({ action, notes })
+  });
+  if (data.success) {
+    alert(data.message);
+    loadVipControlSection();
+    loadDashboardStats();
+  } else {
+    alert(data.message || 'Operation failed.');
+  }
 };
 
 // -------------------------------------------------------------

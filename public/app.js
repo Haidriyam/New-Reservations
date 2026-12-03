@@ -532,6 +532,15 @@ async function loadTradeStatus() {
     if (deskBal) deskBal.textContent = parseFloat(data.balance).toFixed(2);
     const deskUser = document.getElementById('desktop-header-username');
     if (deskUser && state.user) deskUser.textContent = state.user.username;
+
+    const vipLvl = parseInt(data.vip_level || state.user?.vip_level || 1, 10);
+    const ratePct = (parseFloat(data.vip_commission_rate || 0.006) * 100).toFixed(2) + '%';
+    const tradeVipBadge = document.getElementById('trade-vip-badge');
+    if (tradeVipBadge) tradeVipBadge.textContent = `👑 VIP ${vipLvl}`;
+    const tradeRateEl = document.getElementById('trade-expected-rate');
+    if (tradeRateEl) tradeRateEl.textContent = ratePct;
+    const pbRateEl = document.getElementById('pb-rate-label');
+    if (pbRateEl) pbRateEl.textContent = `Task Reviews (${ratePct})`;
   }
 }
 
@@ -1022,6 +1031,14 @@ async function loadUserProfile() {
     const deskUser = document.getElementById('desktop-header-username');
     if (deskUser) deskUser.textContent = data.user.username;
 
+    const vipLvl = parseInt(data.user.vip_level || 1, 10);
+    const vipBadge = document.getElementById('profile-vip-badge');
+    if (vipBadge) vipBadge.textContent = `VIP ${vipLvl}`;
+    const vipMenuLabel = document.getElementById('profile-vip-label');
+    if (vipMenuLabel) {
+      vipMenuLabel.textContent = vipLvl >= 2 ? `VIP ${vipLvl} Active ›` : `VIP ${vipLvl} · Upgrade ›`;
+    }
+
     const partnerLabel = document.getElementById('profile-partner-label');
     if (partnerLabel) {
       partnerLabel.textContent = data.user.bound_partner_username ? `${data.user.bound_partner_username} ›` : 'Not Bound ›';
@@ -1129,6 +1146,144 @@ el.btnSubmitWithdraw.addEventListener('click', async () => {
     });
   } else {
     alert(data.message || 'Withdrawal failed.');
+  }
+});
+
+// VIP Membership & VIP 2 Upgrade Modal Logic
+const modalVipUpgrade = document.getElementById('modal-vip-upgrade');
+
+window.openVipModal = async function() {
+  if (!modalVipUpgrade) return;
+  modalVipUpgrade.classList.add('active');
+  await loadVipStatusModal();
+};
+
+async function loadVipStatusModal() {
+  const data = await api('/vip/status');
+  if (!data || !data.success) return;
+
+  const curr = data.current_tier || { name: `VIP ${data.current_vip}`, daily_tasks: 60, commission_rate: 0.006 };
+  const vip2 = data.vip2_tier || { name: 'VIP 2', daily_tasks: 70, commission_rate: 0.008 };
+  const c = data.criteria || {};
+  const p = data.progress || {};
+
+  const currNameEl = document.getElementById('vip-curr-name');
+  const currSpecsEl = document.getElementById('vip-curr-specs');
+  const nextNameEl = document.getElementById('vip-next-name');
+  const nextSpecsEl = document.getElementById('vip-next-specs');
+  if (currNameEl) currNameEl.textContent = curr.name;
+  if (currSpecsEl) currSpecsEl.textContent = `${curr.daily_tasks} Tasks · ${(curr.commission_rate * 100).toFixed(2)}% Rate · Cap $${parseFloat(curr.max_profit || 10).toFixed(2)}`;
+  if (nextNameEl) nextNameEl.textContent = vip2.name;
+  if (nextSpecsEl) nextSpecsEl.textContent = `${vip2.daily_tasks} Tasks · ${(vip2.commission_rate * 100).toFixed(2)}% Rate · Cap $${parseFloat(vip2.max_profit || 20).toFixed(2)}`;
+
+  const critList = document.getElementById('vip-criteria-list');
+  if (critList) {
+    const rows = [
+      {
+        label: `Minimum Balance: ${parseFloat(c.min_balance || 0).toFixed(2)} USDT`,
+        val: `${parseFloat(p.balance || 0).toFixed(2)} / ${parseFloat(c.min_balance || 0).toFixed(2)}`,
+        met: !!p.balance_met
+      },
+      {
+        label: `Completed Orders: ${c.min_orders || 0}`,
+        val: `${p.completed_orders || 0} / ${c.min_orders || 0}`,
+        met: !!p.orders_met
+      }
+    ];
+    if ((c.min_referrals || 0) > 0) {
+      rows.push({
+        label: `Active Referrals: ${c.min_referrals}`,
+        val: `${p.referrals || 0} / ${c.min_referrals}`,
+        met: !!p.referrals_met
+      });
+    }
+    critList.innerHTML = rows.map(r => `
+      <div class="vip-crit-row ${r.met ? 'met' : ''}">
+        <div>
+          <div style="font-weight:600; color:#0f172a;">${r.label}</div>
+          <div style="font-size:11px; color:#64748b;">Current: ${r.val}</div>
+        </div>
+        <span class="vip-crit-badge ${r.met ? 'met' : 'unmet'}">${r.met ? '✓ Met' : 'Pending'}</span>
+      </div>
+    `).join('');
+  }
+
+  const policyEl = document.getElementById('vip-approval-policy');
+  if (policyEl) {
+    policyEl.textContent = c.require_approval
+      ? '🛡️ Admin Verification Policy: Once all criteria are met, submit an upgrade application for administrator approval.'
+      : '⚡ Instant Upgrade Policy: VIP 2 unlocks automatically once all criteria above are met.';
+  }
+
+  const btnReq = document.getElementById('btn-request-vip2');
+  if (btnReq) {
+    if (data.current_vip >= 2) {
+      btnReq.disabled = true;
+      btnReq.textContent = `✓ VIP ${data.current_vip} Active`;
+    } else if (data.pending_request) {
+      btnReq.disabled = true;
+      btnReq.textContent = '⏳ VIP 2 Request Pending Admin Approval';
+    } else if (data.eligible) {
+      btnReq.disabled = false;
+      btnReq.textContent = 'Apply for VIP 2 Upgrade';
+    } else {
+      btnReq.disabled = true;
+      btnReq.textContent = 'Meet Criteria Above to Apply for VIP 2';
+    }
+  }
+
+  const histEl = document.getElementById('vip-requests-history-list');
+  if (histEl) {
+    const reqs = data.requests || [];
+    if (reqs.length === 0) {
+      histEl.innerHTML = '<div class="tx-history-empty">No VIP upgrade requests yet.</div>';
+    } else {
+      histEl.innerHTML = reqs.map(r => {
+        const st = (r.status || 'pending').toLowerCase();
+        const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
+        return `
+          <div class="tx-history-item">
+            <div class="tx-history-top">
+              <span class="tx-history-amount">VIP ${r.current_vip} → VIP ${r.requested_vip}</span>
+              <span class="tx-history-status ${stCls}">${escapeHtml(st)}</span>
+            </div>
+            <div class="tx-history-meta">
+              <div><strong>Snapshot:</strong> Bal ${parseFloat(r.user_balance || 0).toFixed(2)} USDT · ${r.user_completed_orders || 0} Orders · ${r.user_referrals || 0} Refs</div>
+              <div><strong>Requested:</strong> ${escapeHtml((r.created_at || '').slice(0, 16))}</div>
+              ${r.processed_at ? `<div><strong>Reviewed:</strong> ${escapeHtml(r.processed_at.slice(0, 16))}</div>` : ''}
+            </div>
+            ${r.admin_notes ? `<div class="tx-history-notes"><strong>Admin Notes:</strong> ${escapeHtml(r.admin_notes)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+  }
+}
+
+document.getElementById('menu-btn-vip')?.addEventListener('click', window.openVipModal);
+document.getElementById('btn-close-vip')?.addEventListener('click', () => modalVipUpgrade?.classList.remove('active'));
+document.getElementById('btn-cancel-vip')?.addEventListener('click', () => modalVipUpgrade?.classList.remove('active'));
+modalVipUpgrade?.addEventListener('click', (e) => {
+  if (e.target === modalVipUpgrade) modalVipUpgrade.classList.remove('active');
+});
+
+document.getElementById('btn-request-vip2')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btn-request-vip2');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Submitting...';
+  }
+  const data = await api('/vip/request-upgrade', { method: 'POST' });
+  if (data.success) {
+    showSuccessToast(() => {
+      alert(data.message);
+      loadVipStatusModal();
+      loadUserProfile();
+      loadTradeStatus();
+    });
+  } else {
+    alert(data.message || 'Unable to submit VIP 2 upgrade request.');
+    loadVipStatusModal();
   }
 });
 
