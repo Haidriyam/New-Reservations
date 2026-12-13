@@ -3424,3 +3424,139 @@ input[type="file"].form-input {
   display: flex;
   flex-direction: column;
 }
+
+/* ===================================================
+   MULTI-LANGUAGE SWITCHER & RTL SUPPORT
+   =================================================== */
+.auth-lang-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.auth-lang-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.lang-select-control {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+  outline: none;
+  max-width: 170px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.lang-select-control:focus {
+  border-color: #ea580c;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.12);
+}
+
+.desktop-lang-select {
+  height: 36px;
+  background: #ffffff;
+}
+
+.mobile-lang-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 16px;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.mobile-lang-trigger:hover {
+  background: #ffedd5;
+  border-color: #fdba74;
+}
+
+.lang-picker-dialog {
+  max-width: 480px;
+}
+
+.lang-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lang-picker-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  text-align: start;
+  transition: all 0.15s ease;
+}
+
+.lang-picker-btn:hover {
+  border-color: #fdba74;
+  background: #fff7ed;
+}
+
+.lang-picker-btn.active {
+  border-color: #ea580c;
+  background: #ffedd5;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.15);
+}
+
+.lang-picker-native {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.lang-picker-en {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 500;
+}
+
+/* RTL Layout Refinements for Persian (fa) & Arabic (ar) */
+[dir="rtl"] .auth-input-icon {
+  margin-right: 0;
+  margin-left: 8px;
+}
+
+[dir="rtl"] .header-left svg {
+  transform: rotate(180deg);
+}
+
+[dir="rtl"] .vip-tier-arrow {
+  transform: rotate(180deg);
+}
+
+[dir="rtl"] .menu-item-row span:last-child,
+[dir="rtl"] .about-point-item,
+[dir="rtl"] .dialog-meta-row,
+[dir="rtl"] .tx-history-meta {
+  text-align: right;
+}
+
+[dir="rtl"] .team-table th,
+[dir="rtl"] .team-table td,
+[dir="rtl"] .help-vip-table th,
+[dir="rtl"] .help-vip-table td {
+  text-align: right;
+}
+

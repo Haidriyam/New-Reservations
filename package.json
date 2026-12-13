@@ -7,7 +7,10 @@
     "doc": "docs"
   },
   "scripts": {
+    "dev": "node server.js",
     "start": "node server.js",
+    "build": "node --check server.js && node --check database.js",
+    "lint": "node --check server.js && node --check database.js && node --check middleware/auth.js && node --check middleware/adminAuth.js && node --check public/i18n.js && node --check public/app.js && node --check public/admin.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {

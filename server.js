@@ -43,36 +43,120 @@ function getSetting(key, defaultValue = '') {
 }
 
 function getVipTierConfig(level) {
-  const lvl = Math.max(1, Math.min(5, parseInt(level || 1, 10)));
-  const map = {
-    1: { level: 1, name: 'VIP 1', daily_tasks: parseInt(getSetting('default_daily_tasks', '60'), 10), commission_rate: parseFloat(getSetting('default_commission_rate', '0.006')), max_profit: parseFloat(getSetting('default_max_profit', '10.00')) },
-    2: { level: 2, name: 'VIP 2', daily_tasks: parseInt(getSetting('vip2_daily_tasks', '70'), 10), commission_rate: parseFloat(getSetting('vip2_commission_rate', '0.008')), max_profit: parseFloat(getSetting('vip2_max_profit', '20.00')) },
-    3: { level: 3, name: 'VIP 3', daily_tasks: 80, commission_rate: 0.010, max_profit: 35.00 },
-    4: { level: 4, name: 'VIP 4', daily_tasks: 90, commission_rate: 0.012, max_profit: 60.00 },
-    5: { level: 5, name: 'VIP 5', daily_tasks: 100, commission_rate: 0.015, max_profit: 100.00 }
+  const lvl = Math.max(1, parseInt(level || 1, 10) || 1);
+  if (lvl === 1) {
+    return {
+      level: 1,
+      name: 'VIP 1',
+      daily_tasks: parseInt(getSetting('default_daily_tasks', '60'), 10),
+      commission_rate: parseFloat(getSetting('default_commission_rate', '0.006')),
+      max_profit: parseFloat(getSetting('default_max_profit', '10.00'))
+    };
+  }
+  if (lvl === 2) {
+    return {
+      level: 2,
+      name: 'VIP 2',
+      daily_tasks: parseInt(getSetting('vip2_daily_tasks', '70'), 10),
+      commission_rate: parseFloat(getSetting('vip2_commission_rate', '0.008')),
+      max_profit: parseFloat(getSetting('vip2_max_profit', '20.00'))
+    };
+  }
+  if (lvl === 3) {
+    return {
+      level: 3,
+      name: 'VIP 3',
+      daily_tasks: parseInt(getSetting('vip3_daily_tasks', '80'), 10),
+      commission_rate: parseFloat(getSetting('vip3_commission_rate', '0.010')),
+      max_profit: parseFloat(getSetting('vip3_max_profit', '35.00'))
+    };
+  }
+  if (lvl === 4) {
+    return {
+      level: 4,
+      name: 'VIP 4',
+      daily_tasks: parseInt(getSetting('vip4_daily_tasks', '90'), 10),
+      commission_rate: parseFloat(getSetting('vip4_commission_rate', '0.012')),
+      max_profit: parseFloat(getSetting('vip4_max_profit', '60.00'))
+    };
+  }
+  if (lvl === 5) {
+    return {
+      level: 5,
+      name: 'VIP 5',
+      daily_tasks: parseInt(getSetting('vip5_daily_tasks', '100'), 10),
+      commission_rate: parseFloat(getSetting('vip5_commission_rate', '0.015')),
+      max_profit: parseFloat(getSetting('vip5_max_profit', '100.00'))
+    };
+  }
+  // VIP 6 and onwards scale progressively unless overridden in system_settings
+  const extra = lvl - 5;
+  return {
+    level: lvl,
+    name: `VIP ${lvl}`,
+    daily_tasks: parseInt(getSetting(`vip${lvl}_daily_tasks`, String(100 + extra * 10)), 10),
+    commission_rate: parseFloat(getSetting(`vip${lvl}_commission_rate`, String(+(0.015 + extra * 0.003).toFixed(4)))),
+    max_profit: parseFloat(getSetting(`vip${lvl}_max_profit`, String(+(100 + extra * 50).toFixed(2))))
   };
-  return map[lvl];
 }
 
-function evaluateVip2Eligibility(user) {
-  const minBal = parseFloat(getSetting('vip2_min_balance', '500'));
-  const minOrders = parseInt(getSetting('vip2_min_orders', '60'), 10);
-  const minRefs = parseInt(getSetting('vip2_min_referrals', '2'), 10);
+function getVipUpgradeCriteria(targetVip) {
+  const lvl = Math.max(2, parseInt(targetVip || 2, 10) || 2);
   const requireApproval = getSetting('vip2_require_approval', '1') !== '0';
+  if (lvl === 2) {
+    return {
+      min_balance: parseFloat(getSetting('vip2_min_balance', '500')),
+      min_orders: parseInt(getSetting('vip2_min_orders', '60'), 10),
+      min_referrals: parseInt(getSetting('vip2_min_referrals', '2'), 10),
+      require_approval: requireApproval
+    };
+  }
+  const defaultsByTier = {
+    3: { bal: 1500, ord: 140, ref: 5 },
+    4: { bal: 3000, ord: 230, ref: 10 },
+    5: { bal: 5000, ord: 330, ref: 15 }
+  };
+  const extra = Math.max(0, lvl - 5);
+  const def = defaultsByTier[lvl] || {
+    bal: 5000 + extra * 3000,
+    ord: 330 + extra * 100,
+    ref: 15 + extra * 5
+  };
+  return {
+    min_balance: parseFloat(getSetting(`vip${lvl}_min_balance`, String(def.bal))),
+    min_orders: parseInt(getSetting(`vip${lvl}_min_orders`, String(def.ord)), 10),
+    min_referrals: parseInt(getSetting(`vip${lvl}_min_referrals`, String(def.ref)), 10),
+    require_approval: requireApproval
+  };
+}
 
+function evaluateVipEligibility(user, targetVip = 2) {
+  const criteria = getVipUpgradeCriteria(targetVip);
   const completedOrders = db.prepare("SELECT COUNT(*) as c FROM orders WHERE user_id = ? AND status = 'completed'").get(user.id).c;
   const referrals = db.prepare("SELECT COUNT(*) as c FROM users WHERE invited_by = ? AND status = 'active'").get(user.invite_code).c;
   const balance = parseFloat(user.balance || 0);
 
-  const balanceMet = balance >= minBal;
-  const ordersMet = completedOrders >= minOrders;
-  const referralsMet = referrals >= minRefs;
+  const balanceMet = balance >= criteria.min_balance;
+  const ordersMet = completedOrders >= criteria.min_orders;
+  const referralsMet = referrals >= criteria.min_referrals;
 
   return {
-    criteria: { min_balance: minBal, min_orders: minOrders, min_referrals: minRefs, require_approval: requireApproval },
+    target_vip: targetVip,
+    criteria,
     progress: { balance: +balance.toFixed(2), completed_orders: completedOrders, referrals, balance_met: balanceMet, orders_met: ordersMet, referrals_met: referralsMet },
     eligible: balanceMet && ordersMet && referralsMet
   };
+}
+
+function canAdminAccessUser(admin, targetUser) {
+  if (!admin || !targetUser) return false;
+  if (admin.role === 'superadmin' || admin.role === 'finance') return true;
+  const uname = (admin.username || '').toLowerCase();
+  if (targetUser.assigned_admin_id && Number(targetUser.assigned_admin_id) === Number(admin.id)) return true;
+  if (targetUser.assigned_admin_username && targetUser.assigned_admin_username.toLowerCase() === uname) return true;
+  if (targetUser.created_by_admin && targetUser.created_by_admin.toLowerCase() === uname) return true;
+  if (targetUser.invited_by && targetUser.invited_by.toLowerCase() === uname) return true;
+  return false;
 }
 
 function generateInviteCode() {
@@ -93,7 +177,9 @@ app.get('/api/system/public-config', (req, res) => {
     platform_name: getSetting('platform_name', 'Review Robot - xinmingzhi'),
     trc20_deposit_address: getSetting('trc20_deposit_address', 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s'),
     min_deposit: parseFloat(getSetting('min_deposit', '20')),
+    max_deposit: parseFloat(getSetting('max_deposit', '100000')),
     min_withdraw: parseFloat(getSetting('min_withdraw', '30')),
+    max_withdraw: parseFloat(getSetting('max_withdraw', '50000')),
     default_commission_rate: parseFloat(getSetting('default_commission_rate', '0.006')),
     default_daily_tasks: parseInt(getSetting('default_daily_tasks', '60'), 10),
     customer_service_url: getSetting('customer_service_url', 'https://t.me/review_robot_support'),
@@ -180,15 +266,16 @@ app.post('/api/auth/register', (req, res) => {
       return res.status(400).json({ success: false, message: 'Withdrawal security PIN must be exactly 6 digits.' });
     }
     const now = new Date().toISOString();
+    const vipCfg = getVipTierConfig(startingVip);
 
     const insertUser = db.prepare(`
-      INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?)
     `);
 
-    insertUser.run(username, passwordHash, pin, newCode, validInviterCode, startingBalance, 0.00, 0, 60, startingVip, '', now);
+    insertUser.run(username, passwordHash, pin, newCode, validInviterCode, startingBalance, 0.00, 0, vipCfg.daily_tasks, vipCfg.max_profit, startingVip, '', now);
 
-    const user = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, status FROM users WHERE username = ?').get(username);
+    const user = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, bound_partner_id, bound_partner_username, trc20_address, status FROM users WHERE username = ?').get(username);
 
     const token = jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { expiresIn: '7d' });
 
@@ -237,7 +324,12 @@ app.post('/api/auth/login', (req, res) => {
       team_commission_unclaimed: user.team_commission_unclaimed,
       completed_tasks: user.completed_tasks,
       max_daily_tasks: user.max_daily_tasks,
+      max_profit: user.max_profit,
+      cycle_profit: user.cycle_profit,
       vip_level: user.vip_level,
+      tasks_allowed: user.tasks_allowed,
+      bound_partner_id: user.bound_partner_id,
+      bound_partner_username: user.bound_partner_username,
       trc20_address: user.trc20_address,
       status: user.status
     };
@@ -255,7 +347,7 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.get('/api/user/profile', authMiddleware, (req, res) => {
-  const user = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, status FROM users WHERE id = ?').get(req.user.id);
+  const user = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, bound_partner_id, bound_partner_username, trc20_address, status FROM users WHERE id = ?').get(req.user.id);
   res.json({ success: true, user });
 });
 
@@ -289,19 +381,78 @@ app.post('/api/user/change-password', authMiddleware, (req, res) => {
 });
 
 // -------------------------------------------------------------
-// VIP TIER STATUS & VIP 2 UPGRADE REQUESTS
+// PARTNER TEAM BINDING (2-Person Partner Team)
+// -------------------------------------------------------------
+app.post('/api/user/bind-partner', authMiddleware, (req, res) => {
+  try {
+    const target = (req.body.partner_username || '').trim();
+    if (!target) {
+      return res.status(400).json({ success: false, message: 'Please enter a partner username or invite code.' });
+    }
+    const me = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (me.bound_partner_id) {
+      return res.status(400).json({ success: false, message: 'You already have a bound partner.' });
+    }
+    const partner = db.prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?) OR UPPER(invite_code) = UPPER(?) LIMIT 1').get(target, target);
+    if (!partner) {
+      return res.status(404).json({ success: false, message: `Partner "${target}" not found.` });
+    }
+    if (partner.id === me.id) {
+      return res.status(400).json({ success: false, message: 'You cannot bind your own account as partner.' });
+    }
+    if (partner.bound_partner_id) {
+      return res.status(400).json({ success: false, message: `User "${partner.username}" is already bound to another partner.` });
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?').run(partner.id, partner.username, now, me.id);
+    db.prepare('UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?').run(me.id, me.username, now, partner.id);
+    res.json({ success: true, message: `Successfully linked 2-person partner team with ${partner.username}!`, partner_username: partner.username });
+  } catch (err) {
+    console.error('Bind partner error:', err);
+    res.status(500).json({ success: false, message: 'Failed to bind partner account.' });
+  }
+});
+
+app.post('/api/user/unbind-partner', authMiddleware, (req, res) => {
+  try {
+    const me = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!me.bound_partner_id) {
+      return res.status(400).json({ success: false, message: 'No partner currently bound.' });
+    }
+    if (me.partner_bound_at) {
+      const elapsedSec = Math.floor((Date.now() - new Date(me.partner_bound_at).getTime()) / 1000);
+      if (elapsedSec > 86400) {
+        return res.status(403).json({ success: false, message: 'Partner link is locked (24-hour unlink window has expired). Contact administrator.' });
+      }
+    }
+    db.prepare('UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?').run(me.bound_partner_id);
+    db.prepare('UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?').run(me.id);
+    res.json({ success: true, message: 'Partner team unlinked successfully.' });
+  } catch (err) {
+    console.error('Unbind partner error:', err);
+    res.status(500).json({ success: false, message: 'Failed to unbind partner.' });
+  }
+});
+
+// -------------------------------------------------------------
+// VIP TIER STATUS & MULTI-TIER UPGRADE REQUESTS (VIP 2, 3, 4, 5+)
 // -------------------------------------------------------------
 app.get('/api/vip/status', authMiddleware, (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  const currVip = parseInt(user.vip_level || 1, 10);
-  const evalRes = evaluateVip2Eligibility(user);
+  const currVip = Math.max(1, parseInt(user.vip_level || 1, 10));
+  const nextVip = currVip + 1;
+  const evalRes = evaluateVipEligibility(user, nextVip);
   const requests = db.prepare('SELECT * FROM vip_upgrade_requests WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(user.id);
   const pendingReq = requests.find(r => r.status === 'pending') || null;
+  const currentTier = getVipTierConfig(currVip);
+  const nextTier = getVipTierConfig(nextVip);
   res.json({
     success: true,
     current_vip: currVip,
-    current_tier: getVipTierConfig(currVip),
-    vip2_tier: getVipTierConfig(2),
+    next_vip: nextVip,
+    current_tier: currentTier,
+    next_tier: nextTier,
+    vip2_tier: nextTier,
     criteria: evalRes.criteria,
     progress: evalRes.progress,
     eligible: evalRes.eligible,
@@ -312,46 +463,89 @@ app.get('/api/vip/status', authMiddleware, (req, res) => {
 
 app.post('/api/vip/request-upgrade', authMiddleware, (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  const currVip = parseInt(user.vip_level || 1, 10);
-  if (currVip >= 2) {
-    return res.status(400).json({ success: false, message: `Your account is already at VIP ${currVip}.` });
-  }
+  const currVip = Math.max(1, parseInt(user.vip_level || 1, 10));
+  const targetVip = currVip + 1;
   const existingPend = db.prepare("SELECT id FROM vip_upgrade_requests WHERE user_id = ? AND status = 'pending' LIMIT 1").get(user.id);
   if (existingPend) {
-    return res.status(400).json({ success: false, message: 'You already have a pending VIP 2 upgrade request awaiting admin review.' });
+    return res.status(400).json({ success: false, message: 'You already have a pending VIP upgrade request awaiting admin review.' });
   }
-  const evalRes = evaluateVip2Eligibility(user);
+  const evalRes = evaluateVipEligibility(user, targetVip);
   if (!evalRes.eligible) {
-    return res.status(400).json({ success: false, code: 'CRITERIA_NOT_MET', message: 'VIP 2 criteria not yet met.' });
+    return res.status(400).json({ success: false, code: 'CRITERIA_NOT_MET', message: `VIP ${targetVip} criteria not yet met.` });
   }
   const now = new Date().toISOString();
   const p = evalRes.progress;
   if (!evalRes.criteria.require_approval) {
-    const vip2 = getVipTierConfig(2);
-    db.prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at) VALUES (?, ?, 2, ?, ?, ?, 'approved', 'Auto-approved upon meeting VIP 2 criteria', 'system', ?, ?)").run(user.id, currVip, p.balance, p.completed_orders, p.referrals, now, now);
-    db.prepare('UPDATE users SET vip_level = 2, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(vip2.daily_tasks, vip2.max_profit, user.id);
-    return res.json({ success: true, auto_approved: true, message: 'Congratulations! Your account has been upgraded to VIP 2.' });
+    const nextCfg = getVipTierConfig(targetVip);
+    db.prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at) VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, 'system', ?, ?)").run(user.id, currVip, targetVip, p.balance, p.completed_orders, p.referrals, `Auto-approved upon meeting VIP ${targetVip} criteria`, now, now);
+    db.prepare('UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(targetVip, nextCfg.daily_tasks, nextCfg.max_profit, user.id);
+    return res.json({ success: true, auto_approved: true, message: `Congratulations! Your account has been upgraded to VIP ${targetVip}.` });
   }
-  db.prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, created_at) VALUES (?, ?, 2, ?, ?, ?, 'pending', ?)").run(user.id, currVip, p.balance, p.completed_orders, p.referrals, now);
-  res.json({ success: true, auto_approved: false, message: 'VIP 2 upgrade request submitted! Awaiting administrator verification and approval.' });
+  db.prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)").run(user.id, currVip, targetVip, p.balance, p.completed_orders, p.referrals, now);
+  res.json({ success: true, auto_approved: false, message: `VIP ${targetVip} upgrade request submitted! Awaiting administrator verification and approval.` });
 });
 
 // -------------------------------------------------------------
-// TRADE & ORDER MATCHING ENGINE (As shown in Videos 1 & 2)
+// TRADE & ORDER MATCHING ENGINE (Full VIP 1..N Commission Scaling)
 // -------------------------------------------------------------
-app.get('/api/trade/status', authMiddleware, (req, res) => {
-  const user = db.prepare('SELECT id, balance, frozen_balance, completed_tasks, max_daily_tasks FROM users WHERE id = ?').get(req.user.id);
-  
+app.get(['/api/trade/status', '/api/trade/profit-breakdown'], authMiddleware, (req, res) => {
+  const user = db.prepare('SELECT id, balance, frozen_balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level FROM users WHERE id = ?').get(req.user.id);
+  const vipLvl = Math.max(1, parseInt(user.vip_level || 1, 10));
+  const tierCfg = getVipTierConfig(vipLvl);
+  const effectiveMaxProfit = (user.max_profit !== null && user.max_profit !== undefined && parseFloat(user.max_profit) > 0) ? parseFloat(user.max_profit) : tierCfg.max_profit;
+  const effectiveDailyTasks = (user.max_daily_tasks && user.max_daily_tasks > 0) ? user.max_daily_tasks : tierCfg.daily_tasks;
+
   // Check if user has an unfinished / unprepared order
   const pendingOrder = db.prepare('SELECT * FROM orders WHERE user_id = ? AND status = ? ORDER BY id DESC LIMIT 1').get(user.id, 'unprepared');
 
+  const stats = db.prepare(`
+    SELECT
+      COUNT(*) as total_orders,
+      COALESCE(SUM(commission), 0) as total_comm,
+      COALESCE(SUM(CASE WHEN is_lucky_order = 0 AND product_name NOT LIKE '%Team%' THEN commission ELSE 0 END), 0) as matching_comm,
+      COALESCE(COUNT(CASE WHEN is_lucky_order = 0 AND product_name NOT LIKE '%Team%' THEN 1 END), 0) as matching_count,
+      COALESCE(SUM(CASE WHEN is_lucky_order = 1 THEN commission ELSE 0 END), 0) as lucky_comm,
+      COALESCE(COUNT(CASE WHEN is_lucky_order = 1 THEN 1 END), 0) as lucky_count,
+      COALESCE(SUM(CASE WHEN product_name LIKE '%Team%' THEN commission ELSE 0 END), 0) as team_comm
+    FROM orders
+    WHERE user_id = ? AND status = 'completed'
+  `).get(user.id) || {};
+
+  const totalComm = parseFloat(stats.total_comm || 0);
+  const cycleProfit = parseFloat(user.cycle_profit || 0);
+  let matchingComm = parseFloat(stats.matching_comm || 0);
+  const luckyComm = parseFloat(stats.lucky_comm || 0);
+  const teamComm = parseFloat(stats.team_comm || 0);
+  const todayBenefits = Math.max(cycleProfit, totalComm);
+  if (cycleProfit > totalComm && totalComm === 0) {
+    matchingComm = cycleProfit;
+  }
+
+  const recentOrders = db.prepare(`
+    SELECT id, order_no, product_name, amount, commission, is_lucky_order, created_at
+    FROM orders
+    WHERE user_id = ? AND status = 'completed'
+    ORDER BY id DESC LIMIT 15
+  `).all(user.id);
+
   res.json({
     success: true,
-    balance: user.balance,
-    frozen_balance: user.frozen_balance,
-    completed_tasks: user.completed_tasks,
-    total_task: user.max_daily_tasks,
-    expected_rate: '0.6%',
+    balance: parseFloat(user.balance || 0),
+    frozen_balance: parseFloat(user.frozen_balance || 0),
+    completed_tasks: user.completed_tasks || 0,
+    total_task: effectiveDailyTasks,
+    max_profit: effectiveMaxProfit,
+    cycle_profit: cycleProfit,
+    today_benefits: +todayBenefits.toFixed(2),
+    matching_profit: +matchingComm.toFixed(2),
+    matching_count: stats.matching_count || user.completed_tasks || 0,
+    lucky_profit: +luckyComm.toFixed(2),
+    lucky_count: stats.lucky_count || 0,
+    team_profit: +teamComm.toFixed(2),
+    vip_level: vipLvl,
+    vip_commission_rate: tierCfg.commission_rate,
+    expected_rate: `${(tierCfg.commission_rate * 100).toFixed(2)}%`,
+    recent_profits: recentOrders,
     has_unprepared_order: !!pendingOrder,
     unprepared_order: pendingOrder || null
   });
@@ -360,6 +554,9 @@ app.get('/api/trade/status', authMiddleware, (req, res) => {
 app.post('/api/trade/start-matching', authMiddleware, (req, res) => {
   try {
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    const vipLvl = Math.max(1, parseInt(user.vip_level || 1, 10));
+    const tierCfg = getVipTierConfig(vipLvl);
+    const effectiveDailyTasks = (user.max_daily_tasks && user.max_daily_tasks > 0) ? user.max_daily_tasks : tierCfg.daily_tasks;
 
     // 0. Check if tasks are allowed by administrator
     if (user.tasks_allowed === 0) {
@@ -382,11 +579,11 @@ app.post('/api/trade/start-matching', authMiddleware, (req, res) => {
     }
 
     // 2. Check if daily tasks quota reached
-    if (user.completed_tasks >= user.max_daily_tasks) {
+    if (user.completed_tasks >= effectiveDailyTasks) {
       return res.status(400).json({
         success: false,
         code: 'QUOTA_REACHED',
-        message: `Today's task quota (${user.max_daily_tasks}/${user.max_daily_tasks}) has been reached. Please come back tomorrow!`
+        message: `Today's task quota (${effectiveDailyTasks}/${effectiveDailyTasks}) has been reached. Please come back tomorrow!`
       });
     }
 
@@ -402,76 +599,108 @@ app.post('/api/trade/start-matching', authMiddleware, (req, res) => {
     const nowFormatted = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
     if (trigger) {
-      const orderAmount = trigger.amount;
-      const expectedReturn = trigger.expected_return;
-      const diff = Math.max(0, +(orderAmount - user.balance).toFixed(2));
+      const userBal = parseFloat(user.balance || 0);
+      const minusAmt = parseFloat(trigger.minus_amount || 0);
+      let orderAmount = parseFloat(trigger.amount || 0);
+      if (minusAmt > 0 && orderAmount <= 0) {
+        orderAmount = Math.max(10.0, +(userBal + minusAmt).toFixed(2));
+      }
+      const expectedReturn = parseFloat(trigger.expected_return || 0);
+      const diff = Math.max(0, +(orderAmount - userBal).toFixed(2));
 
-      // Mark trigger as used
-      db.prepare('UPDATE lucky_order_triggers SET is_active = 0 WHERE id = ?').run(trigger.id);
+      if (diff > 0) {
+        db.prepare('UPDATE lucky_order_triggers SET is_active = 0 WHERE id = ?').run(trigger.id);
+        const orderNo = 'LK' + Date.now() + Math.floor(Math.random() * 899 + 100);
+        db.prepare(`
+          INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        `).run(
+          orderNo,
+          user.id,
+          0,
+          trigger.product_name || 'VIP Combination Smart Order Bundle',
+          trigger.product_image || 'https://images.unsplash.com/photo-1558002038-1055907df827?w=300&auto=format&fit=crop&q=80',
+          orderAmount,
+          expectedReturn,
+          'unprepared',
+          diff,
+          nowFormatted
+        );
 
-      // Generate order number
-      const orderNo = 'LK' + Date.now() + Math.floor(Math.random() * 899 + 100);
+        const createdOrder = db.prepare('SELECT * FROM orders WHERE order_no = ?').get(orderNo);
+        return res.json({
+          success: true,
+          is_lucky_order: true,
+          insufficient_balance: true,
+          difference: diff.toFixed(2),
+          order: {
+            id: createdOrder.id,
+            trigger_id: trigger.id,
+            order_no: createdOrder.order_no,
+            product_name: createdOrder.product_name,
+            product_image: createdOrder.product_image,
+            amount: orderAmount.toFixed(2),
+            expected_return: expectedReturn.toFixed(2),
+            transaction_hour: nowFormatted
+          }
+        });
+      }
 
-      // Create order record with status 'unprepared'
-      const insertOrder = db.prepare(`
-        INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-      `);
-      insertOrder.run(
-        orderNo,
-        user.id,
-        0,
-        trigger.product_name || 'VIP Combination Smart Order Bundle',
-        trigger.product_image || 'https://images.unsplash.com/photo-1558002038-1055907df827?w=300&auto=format&fit=crop&q=80',
-        orderAmount,
-        expectedReturn,
-        'unprepared',
-        diff,
-        nowFormatted
-      );
-
-      const createdOrder = db.prepare('SELECT * FROM orders WHERE order_no = ?').get(orderNo);
-
+      // User has enough balance: deliver ready-to-submit lucky order
       return res.json({
         success: true,
         is_lucky_order: true,
-        insufficient_balance: diff > 0,
-        difference: diff.toFixed(2),
-        order: {
-          id: createdOrder.id,
-          order_no: createdOrder.order_no,
-          product_name: createdOrder.product_name,
-          product_image: createdOrder.product_image,
-          amount: orderAmount.toFixed(2),
+        insufficient_balance: false,
+        product: {
+          id: 999900 + trigger.id,
+          trigger_id: trigger.id,
+          name: trigger.product_name || 'VIP Combination Smart Order Bundle',
+          price: orderAmount.toFixed(2),
           expected_return: expectedReturn.toFixed(2),
+          image_url: trigger.product_image || 'https://images.unsplash.com/photo-1558002038-1055907df827?w=300&auto=format&fit=crop&q=80',
           transaction_hour: nowFormatted
         }
       });
     }
 
-    // 4. Normal Order Matching
-    // Pick products around user's balance
+    // 4. Normal Order Matching (Commission scales with VIP tier max_profit & vip_commission_rate)
     const products = db.prepare('SELECT * FROM products ORDER BY RANDOM() LIMIT 1').all();
     let product = products[0];
 
-    // If product price exceeds balance by too much, scale or use default
     if (!product) {
       product = {
         id: 1,
         name: 'AutoCAD Electrical for Electrical and Automation Engineers',
         price: 199.99,
-        commission_rate: 0.006,
+        commission_rate: tierCfg.commission_rate,
         image_url: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=300&auto=format&fit=crop&q=80'
       };
     }
 
-    // Calculate expected return
-    const rate = product.commission_rate || 0.006;
-    const expectedReturn = +(product.price * rate).toFixed(2);
+    const maxProfit = (user.max_profit !== null && user.max_profit !== undefined && parseFloat(user.max_profit) > 0)
+      ? parseFloat(user.max_profit)
+      : tierCfg.max_profit;
+    const cycleProfit = parseFloat(user.cycle_profit || 0);
+    const remProfit = Math.max(0, +(maxProfit - cycleProfit).toFixed(2));
+    const remTasks = Math.max(1, effectiveDailyTasks - (user.completed_tasks || 0));
+
+    let expectedReturn = 0;
+    if (remProfit <= 0) {
+      // Fallback to VIP commission rate if user has custom tasks beyond cycle cap or rate-based mode
+      expectedReturn = +(product.price * tierCfg.commission_rate).toFixed(2);
+    } else if (remTasks === 1) {
+      expectedReturn = remProfit;
+    } else {
+      const targetComm = remProfit / remTasks;
+      const variance = ((Math.random() * 0.2) - 0.1) * targetComm;
+      expectedReturn = +Math.max(0.05, Math.min(remProfit, targetComm + variance)).toFixed(2);
+    }
 
     return res.json({
       success: true,
       is_lucky_order: false,
+      vip_level: vipLvl,
+      vip_commission_rate: tierCfg.commission_rate,
       product: {
         id: product.id,
         name: product.name,
@@ -490,11 +719,19 @@ app.post('/api/trade/start-matching', authMiddleware, (req, res) => {
 
 app.post('/api/trade/submit-order', authMiddleware, (req, res) => {
   try {
-    const { product_id, product_name, product_image, amount, expected_return } = req.body;
+    const { product_id, product_name, product_image, amount, expected_return, trigger_id } = req.body;
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    const vipLvl = Math.max(1, parseInt(user.vip_level || 1, 10));
+    const tierCfg = getVipTierConfig(vipLvl);
+    const effectiveDailyTasks = (user.max_daily_tasks && user.max_daily_tasks > 0) ? user.max_daily_tasks : tierCfg.daily_tasks;
 
-    if (user.completed_tasks >= user.max_daily_tasks) {
+    if (user.completed_tasks >= effectiveDailyTasks) {
       return res.status(400).json({ success: false, message: 'Daily tasks already finished.' });
+    }
+
+    const trigId = parseInt(trigger_id || 0, 10);
+    if (trigId > 0) {
+      db.prepare('UPDATE lucky_order_triggers SET is_active = 0 WHERE id = ? AND user_id = ?').run(trigId, user.id);
     }
 
     const commissionVal = parseFloat(expected_return) || 0;
@@ -505,14 +742,15 @@ app.post('/api/trade/submit-order', authMiddleware, (req, res) => {
     // Record completed order
     db.prepare(`
       INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 0, 0, ?, ?)
-    `).run(orderNo, user.id, product_id || 0, product_name, product_image || '', orderAmt, commissionVal, nowFormatted, nowFormatted);
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?, 0, ?, ?)
+    `).run(orderNo, user.id, product_id || 0, product_name, product_image || '', orderAmt, commissionVal, trigId > 0 ? 1 : 0, nowFormatted, nowFormatted);
 
-    // Update user balance & completed tasks
-    const newBalance = +(user.balance + commissionVal).toFixed(2);
-    const newCompleted = user.completed_tasks + 1;
+    // Update user balance, completed tasks, & cycle_profit
+    const newBalance = +(parseFloat(user.balance || 0) + commissionVal).toFixed(2);
+    const newCompleted = (user.completed_tasks || 0) + 1;
+    const newCycleProfit = +(parseFloat(user.cycle_profit || 0) + commissionVal).toFixed(2);
 
-    db.prepare('UPDATE users SET balance = ?, completed_tasks = ? WHERE id = ?').run(newBalance, newCompleted, user.id);
+    db.prepare('UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ? WHERE id = ?').run(newBalance, newCompleted, newCycleProfit, user.id);
 
     // Referral commission distribution (Level 1)
     if (user.invited_by) {
@@ -526,19 +764,19 @@ app.post('/api/trade/submit-order', authMiddleware, (req, res) => {
       }
     }
 
-    // Partner 2-Account Team 10% Bonus on 60 Tasks Completion
-    if (newCompleted >= user.max_daily_tasks && user.bound_partner_id) {
+    // Partner 2-Account Team 10% Bonus on Cycle Completion
+    if (newCompleted >= effectiveDailyTasks && user.bound_partner_id) {
       const partner = db.prepare('SELECT id, username FROM users WHERE id = ?').get(user.bound_partner_id);
       if (partner) {
-        const cycleProfit = +(user.cycle_profit || user.max_profit || 10.00);
-        const partnerBonus = +(cycleProfit * 0.10).toFixed(2);
+        const cycleBasis = newCycleProfit > 0 ? newCycleProfit : +(user.max_profit || tierCfg.max_profit);
+        const partnerBonus = +(cycleBasis * 0.10).toFixed(2);
         if (partnerBonus > 0) {
           db.prepare('UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE id = ?').run(partnerBonus, partner.id);
           const rewOrderNo = 'REW' + Date.now() + Math.floor(Math.random() * 899 + 100);
           db.prepare(`
             INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at, completed_at)
             VALUES (?, ?, 0, ?, '', 0, ?, 'completed', 0, 0, ?, ?)
-          `).run(rewOrderNo, partner.id, `Partner Team 10% Profit Bonus (Partner ${user.username} completed ${user.max_daily_tasks} tasks)`, partnerBonus, nowFormatted, nowFormatted);
+          `).run(rewOrderNo, partner.id, `Partner Team 10% Profit Bonus (Partner ${user.username} completed ${effectiveDailyTasks} tasks)`, partnerBonus, nowFormatted, nowFormatted);
         }
       }
     }
@@ -548,7 +786,8 @@ app.post('/api/trade/submit-order', authMiddleware, (req, res) => {
       message: 'Successful operation',
       new_balance: newBalance,
       completed_tasks: newCompleted,
-      total_task: user.max_daily_tasks
+      total_task: effectiveDailyTasks,
+      cycle_profit: newCycleProfit
     });
   } catch (err) {
     console.error('Submit order error:', err);
@@ -579,20 +818,34 @@ app.post('/api/trade/complete-unprepared-order', authMiddleware, (req, res) => {
     }
 
     const nowFormatted = new Date().toISOString().replace('T', ' ').slice(0, 19);
-    const newBalance = +(user.balance + order.commission).toFixed(2);
-    const newCompleted = user.completed_tasks + 1;
+    const newBalance = +(parseFloat(user.balance || 0) + parseFloat(order.commission || 0)).toFixed(2);
+    const newCompleted = (user.completed_tasks || 0) + 1;
+    const newCycleProfit = +(parseFloat(user.cycle_profit || 0) + parseFloat(order.commission || 0)).toFixed(2);
 
     // Mark order completed
     db.prepare('UPDATE orders SET status = ?, difference_amount = 0, completed_at = ? WHERE id = ?').run('completed', nowFormatted, order.id);
 
-    // Update user balance & completed tasks
-    db.prepare('UPDATE users SET balance = ?, completed_tasks = ? WHERE id = ?').run(newBalance, newCompleted, user.id);
+    // Update user balance, completed tasks, & cycle_profit
+    db.prepare('UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ? WHERE id = ?').run(newBalance, newCompleted, newCycleProfit, user.id);
+
+    // Referral commission distribution (Level 1)
+    if (user.invited_by) {
+      const inviter = db.prepare('SELECT id FROM users WHERE invite_code = ?').get(user.invited_by);
+      if (inviter) {
+        const l1Rate = parseFloat(getSetting('referral_commission_l1', '0.16'));
+        const l1Commission = +(parseFloat(order.commission || 0) * l1Rate).toFixed(2);
+        if (l1Commission > 0) {
+          db.prepare('UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE id = ?').run(l1Commission, inviter.id);
+        }
+      }
+    }
 
     res.json({
       success: true,
       message: 'Successful operation',
       new_balance: newBalance,
-      completed_tasks: newCompleted
+      completed_tasks: newCompleted,
+      cycle_profit: newCycleProfit
     });
   } catch (err) {
     console.error('Complete unprepared order error:', err);
@@ -604,7 +857,7 @@ app.post('/api/trade/complete-unprepared-order', authMiddleware, (req, res) => {
 // TEAM & REFERRAL COMMISSION (As shown in Video 1)
 // -------------------------------------------------------------
 app.get('/api/team/info', authMiddleware, (req, res) => {
-  const user = db.prepare('SELECT id, balance, invite_code, team_commission_unclaimed FROM users WHERE id = ?').get(req.user.id);
+  const user = db.prepare('SELECT id, balance, invite_code, team_commission_unclaimed, bound_partner_id, bound_partner_username, partner_bound_at FROM users WHERE id = ?').get(req.user.id);
   
   // Find members invited by this user
   const subordinates = db.prepare(`
@@ -622,12 +875,30 @@ app.get('/api/team/info', authMiddleware, (req, res) => {
     created_at: sub.created_at
   }));
 
+  let canUnbind = false;
+  let unbindRemainingSeconds = 0;
+  if (user.bound_partner_id && user.partner_bound_at) {
+    const elapsedSec = Math.floor((Date.now() - new Date(user.partner_bound_at).getTime()) / 1000);
+    if (elapsedSec <= 86400) {
+      canUnbind = true;
+      unbindRemainingSeconds = Math.max(0, 86400 - elapsedSec);
+    }
+  } else if (user.bound_partner_id) {
+    canUnbind = true;
+    unbindRemainingSeconds = 86400;
+  }
+
   res.json({
     success: true,
     balance: user.balance,
     commission: user.team_commission_unclaimed,
+    unclaimed_commission: user.team_commission_unclaimed,
     invite_code: user.invite_code,
     total_people: subordinates.length,
+    is_bound: !!user.bound_partner_id,
+    bound_partner: user.bound_partner_username || null,
+    can_unbind: canUnbind,
+    unbind_remaining_seconds: unbindRemainingSeconds,
     team: teamList
   });
 });
@@ -828,6 +1099,7 @@ app.get('/api/admin/dashboard-stats', adminAuthMiddleware, (req, res) => {
   const completedOrders = db.prepare('SELECT COUNT(*) as count FROM orders WHERE status = ?').get('completed').count;
   const activeLuckyOrders = db.prepare('SELECT COUNT(*) as count FROM lucky_order_triggers WHERE is_active = 1').get().count;
   const activeTokens = db.prepare("SELECT COUNT(*) as count FROM admin_invite_codes WHERE status = 'active'").get().count;
+  const pendingVip = db.prepare("SELECT COUNT(*) as count FROM vip_upgrade_requests WHERE status = 'pending'").get().count;
 
   res.json({
     success: true,
@@ -838,26 +1110,44 @@ app.get('/api/admin/dashboard-stats', adminAuthMiddleware, (req, res) => {
       pending_withdrawals: pendingWithdrawals,
       completed_orders: completedOrders,
       active_lucky_triggers: activeLuckyOrders,
-      active_invite_tokens: activeTokens
+      active_tokens: activeTokens,
+      active_invite_tokens: activeTokens,
+      pending_vip_requests: pendingVip
     }
   });
 });
 
-// Admin User Management - List all users
+// Admin User Management - List all users (supports optional ?q= search and RBAC scoping)
 app.get('/api/admin/users', adminAuthMiddleware, (req, res) => {
-  const users = db.prepare(`
+  const allUsers = db.prepare(`
     SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, 
-           completed_tasks, max_daily_tasks, vip_level, trc20_address, status, created_at 
+           completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed,
+           bound_partner_id, bound_partner_username, assigned_admin_id, assigned_admin_username,
+           created_by_admin, trc20_address, status, created_at 
     FROM users 
     ORDER BY id DESC
   `).all();
-  res.json({ success: true, users });
+
+  let users = allUsers.filter(u => canAdminAccessUser(req.admin, u));
+  const q = (req.query.q || '').toString().trim().toLowerCase();
+  if (q) {
+    users = users.filter(u =>
+      String(u.id).includes(q) ||
+      (u.username || '').toLowerCase().includes(q) ||
+      (u.invite_code || '').toLowerCase().includes(q) ||
+      (u.invited_by || '').toLowerCase().includes(q) ||
+      (u.assigned_admin_username || '').toLowerCase().includes(q) ||
+      (u.bound_partner_username || '').toLowerCase().includes(q) ||
+      `vip ${u.vip_level}`.includes(q)
+    );
+  }
+  res.json({ success: true, users, caller_role: req.admin.role, caller_username: req.admin.username });
 });
 
 // Admin User Management - Add New User Manually
-app.post('/api/admin/users', adminAuthMiddleware, requireRole('superadmin', 'manager'), (req, res) => {
+app.post('/api/admin/users', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent', 'operations'), (req, res) => {
   try {
-    const { username, password, balance, max_daily_tasks, vip_level, invite_code, invited_by, withdrawal_pin } = req.body;
+    const { username, password, balance, max_daily_tasks, max_profit, vip_level, invite_code, invited_by, withdrawal_pin, tasks_allowed } = req.body;
     if (!username || !password) {
       return res.status(400).json({ success: false, message: 'Username and password are required.' });
     }
@@ -878,15 +1168,20 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('superadmin', 'man
     if (!/^\d{4,6}$/.test(pin)) {
       return res.status(400).json({ success: false, message: 'A 4 to 6 digit withdrawal PIN is required.' });
     }
+    const vip = Math.max(1, parseInt(vip_level || 1, 10));
+    const tierCfg = getVipTierConfig(vip);
     const initialBal = parseFloat(balance !== undefined ? balance : 200.00);
-    const dailyTasks = parseInt(max_daily_tasks || 60, 10);
-    const vip = parseInt(vip_level || 1, 10);
+    const dailyTasks = max_daily_tasks ? parseInt(max_daily_tasks, 10) : tierCfg.daily_tasks;
+    const maxProfit = max_profit !== undefined ? parseFloat(max_profit) : tierCfg.max_profit;
+    const tasksAllowedVal = tasks_allowed !== undefined ? parseInt(tasks_allowed, 10) : 1;
+    const assignedId = req.admin.role === 'superadmin' ? (req.body.assigned_admin_id || req.admin.id) : req.admin.id;
+    const assignedName = req.admin.role === 'superadmin' ? (req.body.assigned_admin_username || req.admin.username) : req.admin.username;
     const now = new Date().toISOString();
 
     const result = db.prepare(`
-      INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 0.00, 0, ?, ?, '', ?)
-    `).run(username.trim(), hash, pin, code, invited_by ? invited_by.trim() : null, initialBal, dailyTasks, vip, now);
+      INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, assigned_admin_id, assigned_admin_username, created_by_admin, trc20_address, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0.00, 0, ?, ?, 0.00, ?, ?, ?, ?, ?, '', ?)
+    `).run(username.trim(), hash, pin, code, invited_by ? invited_by.trim() : null, initialBal, dailyTasks, maxProfit, vip, tasksAllowedVal, assignedId, assignedName, req.admin.username, now);
 
     res.json({
       success: true,
@@ -895,6 +1190,8 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('superadmin', 'man
         id: Number(result.lastInsertRowid),
         username: username.trim(),
         balance: initialBal,
+        max_daily_tasks: dailyTasks,
+        max_profit: maxProfit,
         invite_code: code,
         vip_level: vip
       }
@@ -903,6 +1200,82 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('superadmin', 'man
     console.error('Admin add user error:', err);
     res.status(500).json({ success: false, message: 'Failed to add user.' });
   }
+});
+
+// Admin Get Single User Orders
+app.get('/api/admin/users/:id/orders', adminAuthMiddleware, (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+  if (!canAdminAccessUser(req.admin, user)) {
+    return res.status(403).json({ success: false, message: 'Access denied.' });
+  }
+  const orders = db.prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(user.id);
+  res.json({ success: true, orders, user });
+});
+
+// Admin Agents List & Assign Agent
+app.get('/api/admin/agents-list', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
+  const agents = db.prepare("SELECT id, username, role FROM admins WHERE role IN ('agent', 'manager', 'finance', 'operations') ORDER BY username ASC").all();
+  res.json({ success: true, agents });
+});
+
+app.post('/api/admin/users/:id/assign-agent', adminAuthMiddleware, requireRole('superadmin'), (req, res) => {
+  const user = db.prepare('SELECT id, username FROM users WHERE id = ?').get(req.params.id);
+  if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+  const agentId = req.body.agent_id ? parseInt(req.body.agent_id, 10) : null;
+  let agentName = null;
+  if (agentId) {
+    const adm = db.prepare('SELECT username FROM admins WHERE id = ?').get(agentId);
+    agentName = adm ? adm.username : null;
+  }
+  db.prepare('UPDATE users SET assigned_admin_id = ?, assigned_admin_username = ? WHERE id = ?').run(agentId, agentName, user.id);
+  res.json({ success: true, message: `User ${user.username} assigned to ${agentName || 'Unassigned'}.` });
+});
+
+// Admin Bind / Unbind Partner
+app.post('/api/admin/users/:id/bind-partner', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
+  const curr = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!curr) return res.status(404).json({ success: false, message: 'User not found.' });
+  if (!canAdminAccessUser(req.admin, curr)) return res.status(403).json({ success: false, message: 'Access denied.' });
+
+  const target = (req.body.partner_username || '').trim();
+  if (!target) {
+    if (curr.bound_partner_id) {
+      db.prepare('UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?').run(curr.bound_partner_id);
+    }
+    db.prepare('UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE id = ?').run(curr.id);
+    return res.json({ success: true, message: `Partner unbound for ${curr.username}.` });
+  }
+
+  const partner = db.prepare('SELECT id, username FROM users WHERE LOWER(username) = LOWER(?)').get(target);
+  if (!partner) return res.status(404).json({ success: false, message: `Partner user "${target}" not found.` });
+  if (partner.id === curr.id) return res.status(400).json({ success: false, message: 'Cannot bind user with themselves.' });
+
+  const now = new Date().toISOString();
+  db.prepare('UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?').run(partner.id, partner.username, now, curr.id);
+  db.prepare('UPDATE users SET bound_partner_id = ?, bound_partner_username = ?, partner_bound_at = ? WHERE id = ?').run(curr.id, curr.username, now, partner.id);
+  res.json({ success: true, message: `Users ${curr.username} and ${partner.username} bound as a 2-person team!` });
+});
+
+// Admin Credit Partner Commission
+app.post('/api/admin/users/:id/credit-commission', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  const amt = parseFloat(req.body.amount || 0);
+  if (!user || isNaN(amt) || amt <= 0) {
+    return res.status(400).json({ success: false, message: 'Valid amount and user required.' });
+  }
+  if (!canAdminAccessUser(req.admin, user)) return res.status(403).json({ success: false, message: 'Access denied.' });
+
+  const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  db.prepare('UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE id = ?').run(amt, user.id);
+  const partnerLabel = user.bound_partner_username ? `Partner ${user.bound_partner_username}` : 'VIP Partner Team';
+  const logNo = 'REW' + Date.now() + Math.floor(Math.random() * 899 + 100);
+  db.prepare(`
+    INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at, completed_at)
+    VALUES (?, ?, 0, ?, '', 0, ?, 'completed', 0, 0, ?, ?)
+  `).run(logNo, user.id, `VIP Team Cycle Completion Reward (10% Bonus from ${partnerLabel})`, amt, now, now);
+
+  res.json({ success: true, message: `Credited ${amt} USDT partner commission to ${user.username}!` });
 });
 
 // Admin User Management - Delete User Permanently
@@ -931,18 +1304,23 @@ app.delete('/api/admin/users/:id', adminAuthMiddleware, requireRole('superadmin'
 // =============================================================
 // ADMIN INVITATION CODES & TOKENS GENERATOR
 // =============================================================
-app.get('/api/admin/invite-codes', adminAuthMiddleware, requireRole('superadmin', 'manager'), (req, res) => {
-  const codes = db.prepare('SELECT * FROM admin_invite_codes ORDER BY id DESC').all();
+app.get('/api/admin/invite-codes', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
+  const rows = db.prepare('SELECT * FROM admin_invite_codes ORDER BY id DESC').all();
+  const codes = rows.map(c => ({
+    ...c,
+    times_used: c.used_count,
+    is_active: c.status === 'active' ? 1 : 0
+  }));
   res.json({ success: true, codes });
 });
 
-app.post('/api/admin/invite-codes/generate', adminAuthMiddleware, requireRole('superadmin', 'manager'), (req, res) => {
+app.post('/api/admin/invite-codes/generate', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
   try {
     const { custom_code, code: directCode, count, bonus_balance, max_uses, vip_level } = req.body;
     const targetCustomCode = (custom_code || directCode || '').toString().trim();
     const bonus = parseFloat(bonus_balance !== undefined ? bonus_balance : 200.00);
     const uses = parseInt(max_uses !== undefined ? max_uses : 1, 10);
-    const vip = parseInt(vip_level || 1, 10);
+    const vip = Math.max(1, parseInt(vip_level || 1, 10));
     const now = new Date().toISOString();
 
     const insertCode = db.prepare(`
@@ -978,7 +1356,7 @@ app.post('/api/admin/invite-codes/generate', adminAuthMiddleware, requireRole('s
   }
 });
 
-app.delete('/api/admin/invite-codes/:id', adminAuthMiddleware, requireRole('superadmin', 'manager'), (req, res) => {
+app.delete('/api/admin/invite-codes/:id', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
   db.prepare('DELETE FROM admin_invite_codes WHERE id = ?').run(req.params.id);
   res.json({ success: true, message: 'Invite token deleted successfully.' });
 });
@@ -1003,7 +1381,7 @@ app.post('/api/admin/admins', adminAuthMiddleware, requireRole('superadmin'), (r
       return res.status(400).json({ success: false, message: 'Admin username already exists.' });
     }
 
-    const validRole = ['superadmin', 'manager', 'finance'].includes(role) ? role : 'manager';
+    const validRole = ['superadmin', 'manager', 'agent', 'operations', 'finance'].includes(role) ? role : 'manager';
     const salt = bcrypt.genSaltSync(10);
     const hash = bcrypt.hashSync(password, salt);
     const now = new Date().toISOString();
@@ -1032,20 +1410,31 @@ app.delete('/api/admin/admins/:id', adminAuthMiddleware, requireRole('superadmin
   res.json({ success: true, message: 'Admin account deleted.' });
 });
 
-// Adjust user balance directly
+// Adjust user balance directly (Supports +/- delta or exact_balance, including negative values)
 app.post('/api/admin/users/:id/adjust-balance', adminAuthMiddleware, (req, res) => {
-  const { amount, reason } = req.body;
-  const delta = parseFloat(amount);
-  if (isNaN(delta)) {
-    return res.status(400).json({ success: false, message: 'Valid numerical amount is required.' });
-  }
-
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!user) {
     return res.status(404).json({ success: false, message: 'User not found.' });
   }
+  if (!canAdminAccessUser(req.admin, user)) {
+    return res.status(403).json({ success: false, message: 'Access denied.' });
+  }
 
-  const newBalance = Math.max(0, +(user.balance + delta).toFixed(2));
+  if (req.body.exact_balance !== undefined && !isNaN(parseFloat(req.body.exact_balance))) {
+    const exact = +(parseFloat(req.body.exact_balance)).toFixed(2);
+    db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(exact, user.id);
+    return res.json({
+      success: true,
+      message: `User ${user.username} balance set directly to ${exact} USDT.`
+    });
+  }
+
+  const delta = parseFloat(req.body.amount);
+  if (isNaN(delta)) {
+    return res.status(400).json({ success: false, message: 'Valid numerical amount is required.' });
+  }
+
+  const newBalance = +(parseFloat(user.balance || 0) + delta).toFixed(2);
   db.prepare('UPDATE users SET balance = ? WHERE id = ?').run(newBalance, user.id);
 
   res.json({
@@ -1054,20 +1443,26 @@ app.post('/api/admin/users/:id/adjust-balance', adminAuthMiddleware, (req, res) 
   });
 });
 
-// Admin Direct Set VIP Tier
+// Admin Direct Set VIP Tier (Supports VIP 1..5 and onwards)
 app.post('/api/admin/users/:id/set-vip', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent', 'operations'), (req, res) => {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
-  const newVip = Math.max(1, Math.min(5, parseInt(req.body.vip_level || 1, 10)));
+  if (!canAdminAccessUser(req.admin, user)) return res.status(403).json({ success: false, message: 'Access denied.' });
+
+  const newVip = Math.max(1, parseInt(req.body.vip_level || 1, 10) || 1);
   const tierCfg = getVipTierConfig(newVip);
-  const dailyTasks = parseInt(req.body.max_daily_tasks || tierCfg.daily_tasks, 10);
-  const maxProfit = req.body.max_profit !== undefined ? parseFloat(req.body.max_profit) : tierCfg.max_profit;
+  const dailyTasks = (req.body.max_daily_tasks && parseInt(req.body.max_daily_tasks, 10) > 0)
+    ? parseInt(req.body.max_daily_tasks, 10)
+    : tierCfg.daily_tasks;
+  const maxProfit = (req.body.max_profit !== undefined && !isNaN(parseFloat(req.body.max_profit)))
+    ? parseFloat(req.body.max_profit)
+    : tierCfg.max_profit;
   db.prepare('UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(newVip, dailyTasks, maxProfit, user.id);
   if (newVip >= 2) {
     const now = new Date().toISOString();
     db.prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE user_id = ? AND status = 'pending'").run(`Upgraded directly to VIP ${newVip} by ${req.admin.username}`, req.admin.username, now, user.id);
   }
-  res.json({ success: true, message: `${user.username} updated to VIP ${newVip}.` });
+  res.json({ success: true, message: `${user.username} updated to VIP ${newVip} (${dailyTasks} daily tasks, ${(tierCfg.commission_rate * 100).toFixed(2)}% rate, $${maxProfit.toFixed(2)} max profit).` });
 });
 
 app.get('/api/admin/vip-config', adminAuthMiddleware, (req, res) => {
@@ -1103,7 +1498,7 @@ app.get('/api/admin/vip-requests', adminAuthMiddleware, (req, res) => {
     ORDER BY CASE WHEN vr.status = 'pending' THEN 0 ELSE 1 END, vr.id DESC
   `).all();
   for (const row of rows) {
-    const evalRes = evaluateVip2Eligibility({ id: row.user_id, balance: row.live_balance, invite_code: row.invite_code });
+    const evalRes = evaluateVipEligibility({ id: row.user_id, balance: row.live_balance, invite_code: row.invite_code }, row.requested_vip || 2);
     row.live_eligible = evalRes.eligible;
     row.live_orders = evalRes.progress.completed_orders;
     row.live_referrals = evalRes.progress.referrals;
@@ -1128,17 +1523,27 @@ app.post('/api/admin/vip-requests/:id/process', adminAuthMiddleware, (req, res) 
   res.json({ success: true, message: `VIP upgrade request for ${vipReq.username} rejected.` });
 });
 
-// Adjust tasks
+// Adjust tasks & max profit
 app.post('/api/admin/users/:id/update-tasks', adminAuthMiddleware, (req, res) => {
-  const { completed_tasks, max_daily_tasks } = req.body;
+  const { completed_tasks, max_daily_tasks, max_profit, tasks_allowed, reset_cycle_profit } = req.body;
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+  if (!canAdminAccessUser(req.admin, user)) return res.status(403).json({ success: false, message: 'Access denied.' });
 
   const completed = completed_tasks !== undefined ? parseInt(completed_tasks, 10) : user.completed_tasks;
   const max = max_daily_tasks !== undefined ? parseInt(max_daily_tasks, 10) : user.max_daily_tasks;
+  const profit = max_profit !== undefined ? parseFloat(max_profit) : (user.max_profit || 10.00);
+  const resetCycle = !!reset_cycle_profit || completed === 0;
 
-  db.prepare('UPDATE users SET completed_tasks = ?, max_daily_tasks = ? WHERE id = ?').run(completed, max, user.id);
-  res.json({ success: true, message: `Updated tasks for ${user.username}: ${completed}/${max}` });
+  if (resetCycle) {
+    db.prepare('UPDATE users SET completed_tasks = ?, max_daily_tasks = ?, max_profit = ?, cycle_profit = 0.00 WHERE id = ?').run(completed, max, profit, user.id);
+  } else {
+    db.prepare('UPDATE users SET completed_tasks = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?').run(completed, max, profit, user.id);
+  }
+  if (tasks_allowed !== undefined) {
+    db.prepare('UPDATE users SET tasks_allowed = ? WHERE id = ?').run(parseInt(tasks_allowed, 10), user.id);
+  }
+  res.json({ success: true, message: `Updated tasks for ${user.username}: ${completed}/${max} (Max Profit: ${profit} USDT)` });
 });
 
 // Toggle user status (freeze/unfreeze)
@@ -1344,12 +1749,17 @@ app.use((req, res, next) => {
   next();
 });
 
+// Unmatched /api/* routes return JSON 404
+app.use('/api', (req, res) => {
+  res.status(404).json({ success: false, message: 'API endpoint not found.' });
+});
+
 // Catch-all for SPA client routing
 app.use((req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, () => {
-  console.log(`Review Robot Server running on http://localhost:${PORT}`);
-  console.log(`Hidden Admin Portal accessible at: http://localhost:${PORT}${getSetting('admin_secret_path', '/secret-admin-portal-xyz')}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Review Robot Server running on http://0.0.0.0:${PORT}`);
+  console.log(`Hidden Admin Portal accessible at: http://0.0.0.0:${PORT}${getSetting('admin_secret_path', '/secret-admin-portal-xyz')}`);
 });

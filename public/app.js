@@ -1,7 +1,6 @@
 // ===================================================
 // REVIEW ROBOT - FRONTEND APP ENGINE
-// Exact reproduction of the flows seen in reference videos
-// Production-ready Auth Gate & Interactive Dashboard
+// Production-ready Auth Gate, Multi-Language & VIP Engine
 // ===================================================
 
 const API_BASE = '/api';
@@ -14,8 +13,30 @@ const state = {
   matchedProduct: null,
   activeLuckyOrder: null,
   unpreparedOrder: null,
-  publicConfig: {}
+  publicConfig: {},
+  lastTradeData: null,
+  lastTeamData: null,
+  lastRechargeInfo: null,
+  lastRechargeRecords: null,
+  lastOrdersStatus: 'all',
+  lastOrdersData: null,
+  lastWithdrawRecords: null,
+  lastVipData: null
 };
+
+function t(key, vars) {
+  if (window.I18N && typeof window.I18N.t === 'function') {
+    return window.I18N.t(key, vars);
+  }
+  return key;
+}
+
+function tMsg(msg) {
+  if (window.I18N && typeof window.I18N.translateServerMessage === 'function') {
+    return window.I18N.translateServerMessage(msg);
+  }
+  return msg;
+}
 
 // DOM Selectors
 const el = {
@@ -29,7 +50,7 @@ const el = {
   totalTasksVal: document.getElementById('total-tasks-val'),
   btnStartMatching: document.getElementById('btn-start-matching'),
   matchingBtnText: document.getElementById('matching-btn-text'),
-  
+
   // Modals
   modalMatchedOrder: document.getElementById('modal-matched-order'),
   matchedProductTitle: document.getElementById('matched-product-title'),
@@ -42,6 +63,7 @@ const el = {
   btnCancelTrading: document.getElementById('btn-cancel-trading'),
 
   modalLuckyOrder: document.getElementById('modal-lucky-order'),
+  luckyPromptText: document.getElementById('lucky-prompt-text'),
   luckyDiffVal: document.getElementById('lucky-diff-val'),
   luckyReturnVal: document.getElementById('lucky-return-val'),
   luckyAmountVal: document.getElementById('lucky-amount-val'),
@@ -88,6 +110,12 @@ const el = {
   btnSubmitWithdraw: document.getElementById('btn-submit-withdraw')
 };
 
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
 // Helper: API Fetch with Auth
 async function api(endpoint, options = {}) {
   const headers = options.headers || {};
@@ -110,7 +138,7 @@ async function api(endpoint, options = {}) {
     return data;
   } catch (err) {
     console.error('API Error:', err);
-    return { success: false, message: 'Network error. Please try again.' };
+    return { success: false, message: t('err_network') };
   }
 }
 
@@ -158,7 +186,6 @@ function logoutUser() {
   showAuthGate();
 }
 
-// Tab Switching inside Auth Gate
 const btnGateTabLogin = document.getElementById('btn-gate-tab-login');
 const btnGateTabRegister = document.getElementById('btn-gate-tab-register');
 const formGateLogin = document.getElementById('gate-form-login');
@@ -198,7 +225,7 @@ formGateLogin.addEventListener('submit', async (e) => {
   const btn = document.getElementById('gate-login-btn');
   const btnText = document.getElementById('gate-login-btn-text');
   btn.disabled = true;
-  btnText.textContent = 'Signing in...';
+  btnText.textContent = t('btn_signing_in');
 
   const data = await api('/auth/login', {
     method: 'POST',
@@ -206,7 +233,7 @@ formGateLogin.addEventListener('submit', async (e) => {
   });
 
   btn.disabled = false;
-  btnText.textContent = 'Sign In to Account';
+  btnText.textContent = t('btn_sign_in');
 
   if (data.success) {
     if (data.is_admin && data.redirect) {
@@ -220,7 +247,7 @@ formGateLogin.addEventListener('submit', async (e) => {
     localStorage.setItem('rr_token', data.token);
     showAppMain();
   } else {
-    alert(data.message || 'Login failed. Please verify credentials.');
+    alert(tMsg(data.message) || t('err_login'));
   }
 });
 
@@ -234,29 +261,29 @@ formGateRegister.addEventListener('submit', async (e) => {
   const withdrawal_pin = document.getElementById('gate-reg-pin').value.trim();
 
   if (password.length < 6) {
-    alert('Password must be at least 6 characters long.');
+    alert(t('err_pass_len'));
     return;
   }
 
   if (password !== confirmPassword) {
-    alert('Passwords do not match. Please re-enter.');
+    alert(t('err_pass_match'));
     return;
   }
 
   if (!invite_code) {
-    alert('Invitation code is mandatory. Please enter a valid invitation code.');
+    alert(t('err_invite_req'));
     return;
   }
 
   if (!/^\d{6}$/.test(withdrawal_pin)) {
-    alert('Withdrawal Security PIN must be exactly 6 digits.');
+    alert(t('err_pin_6'));
     return;
   }
 
   const btn = document.getElementById('gate-reg-btn');
   const btnText = document.getElementById('gate-reg-btn-text');
   btn.disabled = true;
-  btnText.textContent = 'Creating account...';
+  btnText.textContent = t('btn_creating_account');
 
   const data = await api('/auth/register', {
     method: 'POST',
@@ -264,77 +291,65 @@ formGateRegister.addEventListener('submit', async (e) => {
   });
 
   btn.disabled = false;
-  btnText.textContent = 'Create Account & Claim Bonus';
+  btnText.textContent = t('btn_create_account');
 
   if (data.success) {
     state.token = data.token;
     state.user = data.user;
     localStorage.setItem('rr_token', data.token);
-    alert('Account created successfully! Welcome to Review Robot.');
+    alert(t('msg_reg_ok'));
     showAppMain();
   } else {
-    alert(data.message || 'Registration failed.');
+    alert(tMsg(data.message) || t('err_reg'));
   }
 });
 
-// Desktop Top Navigation Logout Button
 document.getElementById('desktop-btn-logout')?.addEventListener('click', logoutUser);
 
 // -------------------------------------------------------------
 // TAB NAVIGATION (Mobile & Desktop)
 // -------------------------------------------------------------
+function updateHeaderTitle(tabName) {
+  const titles = {
+    index: t('app_title'),
+    order: t('nav_orders'),
+    trade: t('nav_trade'),
+    team: t('nav_team'),
+    personal: t('nav_account_long'),
+    recharge: t('deposit_usdt'),
+    withdraw: t('page_withdrawal')
+  };
+  if (el.pageTitle) el.pageTitle.textContent = titles[tabName] || t('app_title');
+}
+
 function switchTab(tabName) {
   if (state.currentTab && state.currentTab !== tabName && state.currentTab !== 'recharge' && state.currentTab !== 'withdraw') {
     state.previousTab = state.currentTab;
   }
   state.currentTab = tabName;
 
-  // Update mobile tabs active state
   document.querySelectorAll('.nav-tab').forEach(tab => {
-    if (tab.dataset.tab === tabName) {
-      tab.classList.add('active');
-    } else {
-      tab.classList.remove('active');
-    }
+    if (tab.dataset.tab === tabName) tab.classList.add('active');
+    else tab.classList.remove('active');
   });
 
-  // Update desktop nav links active state
   document.querySelectorAll('.desktop-nav-item').forEach(item => {
-    if (item.dataset.tab === tabName) {
-      item.classList.add('active');
-    } else {
-      item.classList.remove('active');
-    }
+    if (item.dataset.tab === tabName) item.classList.add('active');
+    else item.classList.remove('active');
   });
 
-  // Hide all views
   document.querySelectorAll('.app-view').forEach(view => {
     view.style.display = 'none';
   });
 
-  // Show target view
   const targetView = document.getElementById(`view-${tabName}`);
   if (targetView) targetView.style.display = 'block';
 
-  // Update Header Title
-  const titles = {
-    index: 'Review Robot',
-    order: 'Orders',
-    trade: 'Trade',
-    team: 'Team',
-    personal: 'My Account',
-    recharge: 'Deposit USDT',
-    withdraw: 'Withdrawal'
-  };
-  if (el.pageTitle) el.pageTitle.textContent = titles[tabName] || 'Review Robot';
+  updateHeaderTitle(tabName);
 
-  // Keep mobile header visible across all views so mobile matches web consistency
   const appHeader = document.querySelector('.app-header');
-  if (appHeader) {
-    appHeader.style.display = 'flex';
-  }
+  if (appHeader) appHeader.style.display = 'flex';
 
-  // Toggle Back button vs Brand icon
   const mobileBrand = document.getElementById('mobile-header-brand');
   if (tabName === 'recharge' || tabName === 'withdraw') {
     if (el.headerBackBtn) {
@@ -347,11 +362,9 @@ function switchTab(tabName) {
     if (mobileBrand) mobileBrand.style.display = 'flex';
   }
 
-  // Scroll view back to top on tab switch
   const appContent = document.querySelector('.app-content');
   if (appContent) appContent.scrollTop = 0;
 
-  // Load view-specific data
   if (tabName === 'index') loadIndexView();
   if (tabName === 'trade') loadTradeStatus();
   if (tabName === 'team') loadTeamData();
@@ -362,34 +375,42 @@ function switchTab(tabName) {
 }
 
 // -------------------------------------------------------------
-// 0. INDEX / HOME VIEW LOGIC (Exact Match to Reference Video)
+// 0. INDEX / HOME VIEW LOGIC
 // -------------------------------------------------------------
 let indexTickerInterval = null;
 let hallOfFameInterval = null;
 
-const tickerAnnouncements = [
-  '312***158 Recharge 2670USDT',
-  '07***250 Successful withdrawal 1494USDT',
-  '815***265 Recharge 1720USDT',
-  '139***811 Successful withdrawal 1523USDT',
-  '019***479 Successful withdrawal 1124USDT',
-  '456***542 Successful withdrawal 625USDT',
-  '356***453 Successful withdrawal 1849USDT',
-  '921***402 Recharge 3200USDT'
+const tickerRecords = [
+  { user: '312***158', actionKey: 'action_recharge', amount: '2670USDT' },
+  { user: '07***250', actionKey: 'action_withdraw_success', amount: '1494USDT' },
+  { user: '815***265', actionKey: 'action_recharge', amount: '1720USDT' },
+  { user: '139***811', actionKey: 'action_withdraw_success', amount: '1523USDT' },
+  { user: '019***479', actionKey: 'action_withdraw_success', amount: '1124USDT' },
+  { user: '456***542', actionKey: 'action_withdraw_success', amount: '625USDT' },
+  { user: '356***453', actionKey: 'action_withdraw_success', amount: '1849USDT' },
+  { user: '921***402', actionKey: 'action_recharge', amount: '3200USDT' }
 ];
 
 let tickerIndex = 0;
+function renderCurrentTickerText() {
+  const tickerEl = document.getElementById('index-news-ticker-text');
+  if (!tickerEl) return;
+  const item = tickerRecords[tickerIndex % tickerRecords.length];
+  tickerEl.textContent = `${item.user} ${t(item.actionKey)} ${item.amount}`;
+}
+
 function startIndexTicker() {
+  renderCurrentTickerText();
   if (indexTickerInterval) return;
   const tickerEl = document.getElementById('index-news-ticker-text');
   if (!tickerEl) return;
 
   indexTickerInterval = setInterval(() => {
-    tickerIndex = (tickerIndex + 1) % tickerAnnouncements.length;
+    tickerIndex = (tickerIndex + 1) % tickerRecords.length;
     tickerEl.style.opacity = '0';
     tickerEl.style.transform = 'translateY(-6px)';
     setTimeout(() => {
-      tickerEl.textContent = tickerAnnouncements[tickerIndex];
+      renderCurrentTickerText();
       tickerEl.style.opacity = '1';
       tickerEl.style.transform = 'translateY(0)';
     }, 250);
@@ -397,18 +418,18 @@ function startIndexTicker() {
 }
 
 const hallOfFameRecords = [
-  { user: '815***265', action: 'Recharge', amount: '1720USDT' },
-  { user: '139***811', action: 'Successful withdrawal', amount: '1523USDT' },
-  { user: '017***056', action: 'Successful withdrawal', amount: '951USDT' },
-  { user: '456***542', action: 'Successful withdrawal', amount: '625USDT' },
-  { user: '301***326', action: 'Recharge', amount: '525USDT' },
-  { user: '312***158', action: 'Recharge', amount: '2670USDT' },
-  { user: '019***479', action: 'Successful withdrawal', amount: '1124USDT' },
-  { user: '356***453', action: 'Successful withdrawal', amount: '1849USDT' },
-  { user: '921***402', action: 'Recharge', amount: '3200USDT' },
-  { user: '084***771', action: 'Successful withdrawal', amount: '2150USDT' },
-  { user: '553***109', action: 'Recharge', amount: '800USDT' },
-  { user: '612***899', action: 'Successful withdrawal', amount: '1494USDT' }
+  { user: '815***265', actionKey: 'action_recharge', amount: '1720USDT' },
+  { user: '139***811', actionKey: 'action_withdraw_success', amount: '1523USDT' },
+  { user: '017***056', actionKey: 'action_withdraw_success', amount: '951USDT' },
+  { user: '456***542', actionKey: 'action_withdraw_success', amount: '625USDT' },
+  { user: '301***326', actionKey: 'action_recharge', amount: '525USDT' },
+  { user: '312***158', actionKey: 'action_recharge', amount: '2670USDT' },
+  { user: '019***479', actionKey: 'action_withdraw_success', amount: '1124USDT' },
+  { user: '356***453', actionKey: 'action_withdraw_success', amount: '1849USDT' },
+  { user: '921***402', actionKey: 'action_recharge', amount: '3200USDT' },
+  { user: '084***771', actionKey: 'action_withdraw_success', amount: '2150USDT' },
+  { user: '553***109', actionKey: 'action_recharge', amount: '800USDT' },
+  { user: '612***899', actionKey: 'action_withdraw_success', amount: '1494USDT' }
 ];
 
 let fameCurrentIndex = 0;
@@ -422,7 +443,7 @@ function renderHallOfFame() {
     items.push(`
       <div class="fame-row">
         <span class="fame-user">${item.user}</span>
-        <span class="fame-action">${item.action}</span>
+        <span class="fame-action">${escapeHtml(t(item.actionKey))}</span>
         <span class="fame-amount">${item.amount}</span>
       </div>
     `);
@@ -440,7 +461,6 @@ function startHallOfFame() {
 }
 
 function loadIndexView() {
-  // Update cumulative income
   const cumEl = document.getElementById('index-cumulative-income');
   if (cumEl) {
     const bal = state.user && state.user.balance !== undefined ? parseFloat(state.user.balance) : 0;
@@ -451,100 +471,125 @@ function loadIndexView() {
   startHallOfFame();
 }
 
+function renderHelpVipTable() {
+  const tbody = document.getElementById('help-vip-table-body');
+  if (!tbody) return;
+  const rows = [
+    { vip: 1, tasks: 60, rate: '0.60%', plus: false },
+    { vip: 2, tasks: 70, rate: '0.80%', plus: false },
+    { vip: 3, tasks: 80, rate: '1.00%', plus: false },
+    { vip: 4, tasks: 90, rate: '1.20%', plus: false },
+    { vip: 5, tasks: 100, rate: '1.50%', plus: false },
+    { vip: '6+', tasks: 110, rate: '1.80%+', plus: true }
+  ];
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td>${escapeHtml(t('vip_n', { n: r.vip }))}</td>
+      <td>${escapeHtml(r.plus ? t('help_tasks_plus', { n: r.tasks }) : t('help_tasks_unit', { n: r.tasks }))}</td>
+      <td>${r.rate}</td>
+    </tr>
+  `).join('');
+}
+
 // -------------------------------------------------------------
-// 1. TRADE LOGIC (Order Matching Engine from Videos)
+// 1. TRADE LOGIC
 // -------------------------------------------------------------
+function renderTradeData(data) {
+  if (!data || !data.success) return;
+  el.userBalanceVal.textContent = parseFloat(data.balance).toFixed(2);
+  el.completedTasksVal.textContent = data.completed_tasks;
+  el.totalTasksVal.textContent = data.total_task;
+
+  const todayBen = parseFloat(data.today_benefits !== undefined ? data.today_benefits : (data.cycle_profit || 0)).toFixed(2);
+  const todayBenEl = document.getElementById('today-benefits-val');
+  if (todayBenEl) todayBenEl.textContent = `${todayBen} USDT`;
+
+  const personalBenEl = document.getElementById('personal-today-benefits');
+  if (personalBenEl) personalBenEl.textContent = todayBen;
+
+  const pbTotalEl = document.getElementById('pb-total-benefits');
+  if (pbTotalEl) pbTotalEl.textContent = `${todayBen} USDT`;
+
+  const pbMatchingEl = document.getElementById('pb-matching-profit');
+  if (pbMatchingEl) pbMatchingEl.textContent = `${parseFloat(data.matching_profit || 0).toFixed(2)} USDT`;
+
+  const pbTasksText = document.getElementById('pb-tasks-completed-text');
+  if (pbTasksText) pbTasksText.textContent = t('pb_tasks_done', { done: data.completed_tasks, total: data.total_task });
+
+  const pbLuckyEl = document.getElementById('pb-lucky-profit');
+  if (pbLuckyEl) pbLuckyEl.textContent = `${parseFloat(data.lucky_profit || 0).toFixed(2)} USDT`;
+
+  const pbLuckyText = document.getElementById('pb-lucky-count-text');
+  if (pbLuckyText) pbLuckyText.textContent = t('pb_special_alloc', { n: data.lucky_count || 0 });
+
+  const pbTeamEl = document.getElementById('pb-team-profit');
+  if (pbTeamEl) pbTeamEl.textContent = `${parseFloat(data.team_profit || 0).toFixed(2)} USDT`;
+
+  const pbMaxText = document.getElementById('pb-max-profit-text');
+  if (pbMaxText) pbMaxText.textContent = t('pb_cycle_cap', { amount: parseFloat(data.max_profit || 10).toFixed(2) });
+
+  const pct = Math.min(100, Math.round((parseInt(data.completed_tasks || 0) / parseInt(data.total_task || 60)) * 100));
+  const pbPct = document.getElementById('pb-progress-pct');
+  if (pbPct) pbPct.textContent = `${pct}%`;
+  const pbFill = document.getElementById('pb-progress-fill');
+  if (pbFill) pbFill.style.width = `${pct}%`;
+
+  const pbBadge = document.getElementById('pb-cycle-badge');
+  if (pbBadge) {
+    if (parseInt(data.completed_tasks) >= parseInt(data.total_task)) {
+      pbBadge.textContent = t('pb_completed_cycle');
+      pbBadge.style.background = '#dcfce7';
+      pbBadge.style.color = '#15803d';
+    } else {
+      pbBadge.textContent = t('pb_active_cycle');
+      pbBadge.style.background = '#ffedd5';
+      pbBadge.style.color = '#ea580c';
+    }
+  }
+
+  const pbLogList = document.getElementById('pb-log-list');
+  if (pbLogList) {
+    if (data.recent_profits && data.recent_profits.length > 0) {
+      pbLogList.innerHTML = data.recent_profits.map(o => `
+        <div class="pb-log-item">
+          <div class="pb-log-left">
+            <span class="pb-log-prod">${o.is_lucky_order ? `<span style="color:#ea580c; font-weight:700;">${escapeHtml(t('pb_lucky_tag'))}</span> ` : ''}${escapeHtml(o.product_name)}</span>
+            <span class="pb-log-time">${escapeHtml(o.created_at || t('completed'))} • <code style="color:#64748b;">${escapeHtml(o.order_no)}</code></span>
+          </div>
+          <div class="pb-log-right">
+            <div class="pb-log-profit">+${parseFloat(o.commission).toFixed(2)} USDT</div>
+            <div style="font-size:10px; color:#64748b;">${parseFloat(o.amount).toFixed(2)} USDT</div>
+          </div>
+        </div>
+      `).join('');
+    } else {
+      pbLogList.innerHTML = `<div class="pb-empty-log">${escapeHtml(t('pb_empty_log'))}</div>`;
+    }
+  }
+
+  const deskBal = document.getElementById('desktop-header-balance');
+  if (deskBal) deskBal.textContent = parseFloat(data.balance).toFixed(2);
+  const deskUser = document.getElementById('desktop-header-username');
+  if (deskUser && state.user) deskUser.textContent = state.user.username;
+
+  const vipLvl = parseInt(data.vip_level || state.user?.vip_level || 1, 10);
+  const ratePct = (parseFloat(data.vip_commission_rate || 0.006) * 100).toFixed(2) + '%';
+  const tradeVipBadge = document.getElementById('trade-vip-badge');
+  if (tradeVipBadge) tradeVipBadge.textContent = `👑 ${t('vip_n', { n: vipLvl })}`;
+  const tradeRateEl = document.getElementById('trade-expected-rate');
+  if (tradeRateEl) tradeRateEl.textContent = ratePct;
+  const pbRateEl = document.getElementById('pb-rate-label');
+  if (pbRateEl) pbRateEl.textContent = t('pb_task_reviews', { rate: ratePct });
+}
+
 async function loadTradeStatus() {
   const data = await api('/trade/status');
   if (data.success) {
-    el.userBalanceVal.textContent = parseFloat(data.balance).toFixed(2);
-    el.completedTasksVal.textContent = data.completed_tasks;
-    el.totalTasksVal.textContent = data.total_task;
-
-    const todayBen = parseFloat(data.today_benefits !== undefined ? data.today_benefits : (data.cycle_profit || 0)).toFixed(2);
-    const todayBenEl = document.getElementById('today-benefits-val');
-    if (todayBenEl) todayBenEl.textContent = `${todayBen} USDT`;
-
-    const personalBenEl = document.getElementById('personal-today-benefits');
-    if (personalBenEl) personalBenEl.textContent = todayBen;
-
-    const pbTotalEl = document.getElementById('pb-total-benefits');
-    if (pbTotalEl) pbTotalEl.textContent = `${todayBen} USDT`;
-
-    const pbMatchingEl = document.getElementById('pb-matching-profit');
-    if (pbMatchingEl) pbMatchingEl.textContent = `${parseFloat(data.matching_profit || 0).toFixed(2)} USDT`;
-
-    const pbTasksText = document.getElementById('pb-tasks-completed-text');
-    if (pbTasksText) pbTasksText.textContent = `${data.completed_tasks} / ${data.total_task} Tasks Done`;
-
-    const pbLuckyEl = document.getElementById('pb-lucky-profit');
-    if (pbLuckyEl) pbLuckyEl.textContent = `${parseFloat(data.lucky_profit || 0).toFixed(2)} USDT`;
-
-    const pbLuckyText = document.getElementById('pb-lucky-count-text');
-    if (pbLuckyText) pbLuckyText.textContent = `${data.lucky_count || 0} Special Allocations`;
-
-    const pbTeamEl = document.getElementById('pb-team-profit');
-    if (pbTeamEl) pbTeamEl.textContent = `${parseFloat(data.team_profit || 0).toFixed(2)} USDT`;
-
-    const pbMaxText = document.getElementById('pb-max-profit-text');
-    if (pbMaxText) pbMaxText.textContent = `Cycle Cap: $${parseFloat(data.max_profit || 10).toFixed(2)}`;
-
-    const pct = Math.min(100, Math.round((parseInt(data.completed_tasks || 0) / parseInt(data.total_task || 60)) * 100));
-    const pbPct = document.getElementById('pb-progress-pct');
-    if (pbPct) pbPct.textContent = `${pct}%`;
-    const pbFill = document.getElementById('pb-progress-fill');
-    if (pbFill) pbFill.style.width = `${pct}%`;
-
-    const pbBadge = document.getElementById('pb-cycle-badge');
-    if (pbBadge) {
-      if (parseInt(data.completed_tasks) >= parseInt(data.total_task)) {
-        pbBadge.textContent = 'Cycle Completed ✓';
-        pbBadge.style.background = '#dcfce7';
-        pbBadge.style.color = '#15803d';
-      } else {
-        pbBadge.textContent = 'Active Cycle';
-        pbBadge.style.background = '#ffedd5';
-        pbBadge.style.color = '#ea580c';
-      }
-    }
-
-    const pbLogList = document.getElementById('pb-log-list');
-    if (pbLogList) {
-      if (data.recent_profits && data.recent_profits.length > 0) {
-        pbLogList.innerHTML = data.recent_profits.map(o => `
-          <div class="pb-log-item">
-            <div class="pb-log-left">
-              <span class="pb-log-prod">${o.is_lucky_order ? '<span style="color:#ea580c; font-weight:700;">★ [Lucky Order]</span> ' : ''}${o.product_name}</span>
-              <span class="pb-log-time">${o.created_at || 'Completed'} • <code style="color:#64748b;">${o.order_no}</code></span>
-            </div>
-            <div class="pb-log-right">
-              <div class="pb-log-profit">+${parseFloat(o.commission).toFixed(2)} USDT</div>
-              <div style="font-size:10px; color:#64748b;">${parseFloat(o.amount).toFixed(2)} USDT</div>
-            </div>
-          </div>
-        `).join('');
-      } else {
-        pbLogList.innerHTML = `<div class="pb-empty-log">No task profits recorded yet. Click 'Start matching' to begin!</div>`;
-      }
-    }
-
-    const deskBal = document.getElementById('desktop-header-balance');
-    if (deskBal) deskBal.textContent = parseFloat(data.balance).toFixed(2);
-    const deskUser = document.getElementById('desktop-header-username');
-    if (deskUser && state.user) deskUser.textContent = state.user.username;
-
-    const vipLvl = parseInt(data.vip_level || state.user?.vip_level || 1, 10);
-    const ratePct = (parseFloat(data.vip_commission_rate || 0.006) * 100).toFixed(2) + '%';
-    const tradeVipBadge = document.getElementById('trade-vip-badge');
-    if (tradeVipBadge) tradeVipBadge.textContent = `👑 VIP ${vipLvl}`;
-    const tradeRateEl = document.getElementById('trade-expected-rate');
-    if (tradeRateEl) tradeRateEl.textContent = ratePct;
-    const pbRateEl = document.getElementById('pb-rate-label');
-    if (pbRateEl) pbRateEl.textContent = `Task Reviews (${ratePct})`;
+    state.lastTradeData = data;
+    renderTradeData(data);
   }
 }
 
-// Toggle Profit Details Breakdown Box
 document.getElementById('btn-toggle-profit-breakdown')?.addEventListener('click', () => {
   const card = document.getElementById('profit-breakdown-card');
   const chevron = document.getElementById('profit-chevron');
@@ -564,40 +609,36 @@ el.btnStartMatching.addEventListener('click', async () => {
     return;
   }
 
-  // Set button to Matching ... with spinner
   el.btnStartMatching.disabled = true;
-  el.matchingBtnText.innerHTML = '<span class="spinner"></span> Matching ...';
+  el.matchingBtnText.innerHTML = `<span class="spinner"></span> ${escapeHtml(t('matching_dots'))}`;
 
   setTimeout(async () => {
     const data = await api('/trade/start-matching', { method: 'POST' });
 
-    // Reset button
     el.btnStartMatching.disabled = false;
-    el.matchingBtnText.textContent = 'Start matching';
+    el.matchingBtnText.textContent = t('start_matching');
 
-    // 1. Task Paused / Not Allowed by Admin
     if (!data.success && data.code === 'TASKS_NOT_ALLOWED') {
-      alert(data.message || 'Task matching is currently paused for your account. Please await administrator approval.');
+      alert(tMsg(data.message) || t('err_tasks_paused'));
       return;
     }
 
-    // 2. Unfinished Order Prompt
     if (!data.success && data.code === 'UNFINISHED_ORDER') {
       state.unpreparedOrder = data.order;
       el.modalUnfinishedOrder.classList.add('active');
       return;
     }
 
-    // 3. Task Quota Reached or other error
     if (!data.success) {
-      alert(data.message || 'Matching failed');
+      alert(tMsg(data.message) || t('err_matching_failed'));
       return;
     }
 
-    // 4. Lucky Order Triggered (Insufficient Balance Prompt)
     if (data.is_lucky_order && data.insufficient_balance) {
       state.activeLuckyOrder = data;
-      el.luckyDiffVal.textContent = data.difference;
+      if (el.luckyPromptText) {
+        el.luckyPromptText.innerHTML = t('lucky_prompt_html', { diff: escapeHtml(data.difference) });
+      }
       el.luckyReturnVal.textContent = data.order.expected_return;
       el.luckyAmountVal.textContent = data.order.amount;
       el.luckyHourVal.textContent = data.order.transaction_hour;
@@ -605,7 +646,6 @@ el.btnStartMatching.addEventListener('click', async () => {
       return;
     }
 
-    // 5. Normal Matched Order (or Lucky Order with fulfilled balance)
     if (data.product) {
       state.matchedProduct = data.product;
       el.matchedProductTitle.textContent = data.product.name;
@@ -623,9 +663,8 @@ el.btnStartMatching.addEventListener('click', async () => {
 el.btnStartTrading.addEventListener('click', async () => {
   if (!state.matchedProduct) return;
 
-  // Change button text to "in transaction..." with spinner (matches reference video)
   el.btnStartTrading.disabled = true;
-  el.btnStartTrading.innerHTML = '<span class="spinner"></span> in transaction...';
+  el.btnStartTrading.innerHTML = `<span class="spinner"></span> ${escapeHtml(t('in_transaction'))}`;
 
   setTimeout(async () => {
     const data = await api('/trade/submit-order', {
@@ -640,10 +679,9 @@ el.btnStartTrading.addEventListener('click', async () => {
       })
     });
 
-    // Close matched dialog
     el.modalMatchedOrder.classList.remove('active');
     el.btnStartTrading.disabled = false;
-    el.btnStartTrading.textContent = 'Start trading';
+    el.btnStartTrading.textContent = t('start_trading');
 
     if (data.success) {
       showSuccessToast(() => {
@@ -652,17 +690,15 @@ el.btnStartTrading.addEventListener('click', async () => {
         loadTradeStatus();
       });
     } else {
-      alert(data.message || 'Transaction could not be completed.');
+      alert(tMsg(data.message) || t('err_tx_failed'));
     }
   }, 1400);
 });
 
-// Cancel Trading
 el.btnCancelTrading.addEventListener('click', () => {
   el.modalMatchedOrder.classList.remove('active');
 });
 
-// Lucky Order Confirm -> Jump to Recharge Page
 el.btnLuckyConfirm.addEventListener('click', () => {
   el.modalLuckyOrder.classList.remove('active');
   switchTab('recharge');
@@ -672,7 +708,6 @@ el.btnLuckyCancel.addEventListener('click', () => {
   el.modalLuckyOrder.classList.remove('active');
 });
 
-// Unfinished Order Prompt Handlers
 el.btnUnfinishedConfirm.addEventListener('click', () => {
   el.modalUnfinishedOrder.classList.remove('active');
   switchTab('order');
@@ -684,85 +719,96 @@ el.btnUnfinishedCancel.addEventListener('click', () => {
 });
 
 // -------------------------------------------------------------
-// 2. TEAM LOGIC (Video 1)
+// 2. TEAM LOGIC
 // -------------------------------------------------------------
-async function loadTeamData() {
-  const data = await api('/team/info');
-  if (data.success) {
-    el.teamBalanceVal.textContent = `$${parseFloat(data.balance).toFixed(2)}`;
-    el.teamCommissionVal.textContent = `$${parseFloat(data.commission).toFixed(2)}`;
-    el.totalPeopleVal.textContent = data.total_people;
-    el.myInviteCodeDisplay.textContent = data.invite_code;
+function renderTeamData(data) {
+  if (!data || !data.success) return;
+  el.teamBalanceVal.textContent = `$${parseFloat(data.balance).toFixed(2)}`;
+  el.teamCommissionVal.textContent = `$${parseFloat(data.commission).toFixed(2)}`;
+  el.totalPeopleVal.textContent = data.total_people;
+  el.myInviteCodeDisplay.textContent = data.invite_code;
 
-    // Update Partner Team UI
-    const badgeEl = document.getElementById('partner-status-badge');
-    const boxEl = document.getElementById('partner-active-box');
-    const formEl = document.getElementById('partner-bind-form');
-    const nameEl = document.getElementById('partner-username-display');
-    const profLabel = document.getElementById('profile-partner-label');
-    const unbindBtn = document.getElementById('btn-unbind-partner');
-    const lockNoteEl = document.getElementById('partner-lock-note');
+  const badgeEl = document.getElementById('partner-status-badge');
+  const boxEl = document.getElementById('partner-active-box');
+  const formEl = document.getElementById('partner-bind-form');
+  const nameEl = document.getElementById('partner-username-display');
+  const descEl = document.getElementById('partner-active-desc');
+  const profLabel = document.getElementById('profile-partner-label');
+  const unbindBtn = document.getElementById('btn-unbind-partner');
+  const lockNoteEl = document.getElementById('partner-lock-note');
 
-    if (data.is_bound && data.bound_partner) {
-      if (badgeEl) {
-        badgeEl.textContent = data.can_unbind ? '✓ Linked Team' : '🔒 Locked Team';
-        badgeEl.style.background = '#dcfce7';
-        badgeEl.style.color = '#15803d';
-      }
-      if (nameEl) nameEl.textContent = data.bound_partner;
-      if (boxEl) boxEl.style.display = 'block';
-      if (formEl) formEl.style.display = 'none';
-      if (profLabel) profLabel.textContent = `${data.bound_partner} ›`;
+  if (descEl) {
+    descEl.textContent = t('partner_desc', { tasks: data.partner_daily_tasks || state.user?.max_daily_tasks || 60 });
+  }
 
-      if (data.can_unbind) {
-        const secs = Math.max(0, parseInt(data.unbind_remaining_seconds || 0, 10));
-        const hrs = Math.floor(secs / 3600);
-        const mins = Math.floor((secs % 3600) / 60);
-        if (unbindBtn) unbindBtn.style.display = 'inline-block';
-        if (lockNoteEl) {
-          lockNoteEl.classList.remove('is-locked');
-          lockNoteEl.textContent = `⏳ Unlink is only available for ${hrs}h ${mins}m after binding (locks after 24 hours).`;
-        }
-      } else {
-        if (unbindBtn) unbindBtn.style.display = 'none';
-        if (lockNoteEl) {
-          lockNoteEl.classList.add('is-locked');
-          lockNoteEl.textContent = '🔒 Partner link is locked (24-hour unlink window has expired). Contact administrator to modify.';
-        }
+  if (data.is_bound && data.bound_partner) {
+    if (badgeEl) {
+      badgeEl.textContent = data.can_unbind ? t('linked_team') : t('locked_team');
+      badgeEl.style.background = '#dcfce7';
+      badgeEl.style.color = '#15803d';
+    }
+    if (nameEl) nameEl.textContent = data.bound_partner;
+    if (boxEl) boxEl.style.display = 'block';
+    if (formEl) formEl.style.display = 'none';
+    if (profLabel) profLabel.textContent = `${data.bound_partner} ›`;
+
+    if (data.can_unbind) {
+      const secs = Math.max(0, parseInt(data.unbind_remaining_seconds || 0, 10));
+      const hrs = Math.floor(secs / 3600);
+      const mins = Math.floor((secs % 3600) / 60);
+      if (unbindBtn) unbindBtn.style.display = 'inline-block';
+      if (lockNoteEl) {
+        lockNoteEl.classList.remove('is-locked');
+        lockNoteEl.textContent = t('partner_unlock_note', { h: hrs, m: mins });
       }
     } else {
-      if (badgeEl) {
-        badgeEl.textContent = 'Not Bound';
-        badgeEl.style.background = '#f1f5f9';
-        badgeEl.style.color = '#64748b';
-      }
-      if (boxEl) boxEl.style.display = 'none';
-      if (formEl) formEl.style.display = 'flex';
-      if (profLabel) profLabel.textContent = 'Not Bound ›';
       if (unbindBtn) unbindBtn.style.display = 'none';
+      if (lockNoteEl) {
+        lockNoteEl.classList.add('is-locked');
+        lockNoteEl.textContent = t('partner_locked_note');
+      }
     }
+  } else {
+    if (badgeEl) {
+      badgeEl.textContent = t('not_bound');
+      badgeEl.style.background = '#f1f5f9';
+      badgeEl.style.color = '#64748b';
+    }
+    if (boxEl) boxEl.style.display = 'none';
+    if (formEl) formEl.style.display = 'flex';
+    if (profLabel) profLabel.textContent = `${t('not_bound')} ›`;
+    if (unbindBtn) unbindBtn.style.display = 'none';
+  }
 
-    // Render team member table
-    if (data.team && data.team.length > 0) {
-      el.teamTableBody.innerHTML = data.team.map(m => `
+  if (data.team && data.team.length > 0) {
+    el.teamTableBody.innerHTML = data.team.map(m => {
+      const stateLabel = String(m.state || '').toLowerCase() === 'frozen' ? t('state_frozen') : t('state_open');
+      return `
         <tr>
-          <td style="font-weight: 500;">${m.username}</td>
+          <td style="font-weight: 500;">${escapeHtml(m.username)}</td>
           <td>${parseFloat(m.contributions || 0).toFixed(2)}</td>
-          <td class="state-col">${m.state}</td>
+          <td class="state-col">${escapeHtml(stateLabel)}</td>
         </tr>
-      `).join('');
-    } else {
-      el.teamTableBody.innerHTML = `<tr><td colspan="3" style="color: #9ca3af; padding: 24px;">No team members yet</td></tr>`;
-    }
+      `;
+    }).join('');
+  } else {
+    el.teamTableBody.innerHTML = `<tr><td colspan="3" style="color: #9ca3af; padding: 24px;">${escapeHtml(t('no_team_members'))}</td></tr>`;
   }
 }
 
-// Bind Partner Team Button
+async function loadTeamData() {
+  const data = await api('/team/info');
+  if (data.success) {
+    state.lastTeamData = data;
+    renderTeamData(data);
+  }
+}
+
 document.getElementById('btn-bind-partner')?.addEventListener('click', async () => {
   const inputEl = document.getElementById('input-bind-partner');
   const target = inputEl ? inputEl.value.trim() : '';
   if (!target) {
-    alert('Please enter a partner username or invite code.');
+    alert(t('err_enter_partner'));
     return;
   }
   const data = await api('/user/bind-partner', {
@@ -770,34 +816,31 @@ document.getElementById('btn-bind-partner')?.addEventListener('click', async () 
     body: JSON.stringify({ partner_username: target })
   });
   if (data.success) {
-    alert(data.message);
+    alert(tMsg(data.message));
     if (inputEl) inputEl.value = '';
     loadTeamData();
   } else {
-    alert(data.message || 'Failed to bind partner account.');
+    alert(tMsg(data.message) || t('err_bind_partner'));
   }
 });
 
-// Unbind Partner Team Button
 document.getElementById('btn-unbind-partner')?.addEventListener('click', async () => {
-  if (!confirm('Are you sure you want to unlink your partner team?')) return;
+  if (!confirm(t('confirm_unbind'))) return;
   const data = await api('/user/unbind-partner', { method: 'POST' });
   if (data.success) {
-    alert(data.message);
+    alert(tMsg(data.message));
     loadTeamData();
   } else {
-    alert(data.message || 'Failed to unbind partner.');
+    alert(tMsg(data.message) || t('err_unbind_partner'));
   }
 });
 
-// Menu item click to navigate to partner team
 document.getElementById('menu-btn-bind-partner')?.addEventListener('click', () => {
   switchTab('team');
   const inp = document.getElementById('input-bind-partner');
   if (inp) inp.focus();
 });
 
-// "Receive" Commission Button
 el.btnReceiveCommission.addEventListener('click', async () => {
   const data = await api('/team/claim-commission', { method: 'POST' });
   if (data.success) {
@@ -806,26 +849,73 @@ el.btnReceiveCommission.addEventListener('click', async () => {
       el.teamCommissionVal.textContent = `$0.00`;
     });
   } else {
-    alert(data.message || 'No commission to receive.');
+    alert(tMsg(data.message) || t('err_no_comm'));
   }
 });
 
-// Copy Invite Code
 el.btnCopyInvite.addEventListener('click', () => {
   const code = el.myInviteCodeDisplay.textContent;
   if (code && code !== '-') {
     navigator.clipboard.writeText(code);
-    alert(`Invitation code ${code} copied to clipboard!`);
+    alert(t('msg_invite_copied', { code }));
   }
 });
 
 // -------------------------------------------------------------
-// 3. RECHARGE LOGIC (Video 2)
+// 3. RECHARGE LOGIC
 // -------------------------------------------------------------
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  }[ch]));
+function renderRechargeView() {
+  const minDep = state.publicConfig?.min_deposit || 20;
+  const maxDep = state.publicConfig?.max_deposit || 100000;
+  if (el.depositAmountInput) {
+    el.depositAmountInput.placeholder = t('ph_min_dep', { min: minDep });
+  }
+  const instrEl = document.getElementById('recharge-instruction-text');
+  if (instrEl) {
+    instrEl.textContent = t('recharge_instr', { min: minDep, max: maxDep });
+  }
+
+  const data = state.lastRechargeInfo;
+  if (data && data.success) {
+    el.rechargeAddressText.textContent = data.deposit_address;
+    if (data.qr_code) {
+      el.rechargeQrImg.src = data.qr_code;
+    }
+  }
+
+  if (el.btnCopyAddress) {
+    el.btnCopyAddress.textContent = t('copy');
+  }
+
+  const listEl = document.getElementById('recharge-history-list');
+  const recData = state.lastRechargeRecords;
+  if (listEl && recData && recData.success) {
+    const records = recData.records || [];
+    if (records.length === 0) {
+      listEl.innerHTML = `<div class="tx-history-empty">${escapeHtml(t('no_dep_records'))}</div>`;
+    } else {
+      listEl.innerHTML = records.map(r => {
+        const st = (r.status || 'pending').toLowerCase();
+        const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
+        const stLabel = t(`st_${st}`) !== `st_${st}` ? t(`st_${st}`) : st;
+        return `
+          <div class="tx-history-item">
+            <div class="tx-history-top">
+              <span class="tx-history-amount">+${parseFloat(r.amount || 0).toFixed(2)} USDT</span>
+              <span class="tx-history-status ${stCls}">${escapeHtml(stLabel)}</span>
+            </div>
+            <div class="tx-history-meta">
+              <div><strong>${escapeHtml(t('txid_short'))}</strong> ${escapeHtml(r.txid || t('not_provided'))}</div>
+              <div><strong>${escapeHtml(t('submitted_lbl'))}</strong> ${escapeHtml((r.created_at || '').slice(0, 16))}</div>
+              ${r.processed_at ? `<div><strong>${escapeHtml(t('processed_lbl'))}</strong> ${escapeHtml(r.processed_at.slice(0, 16))}</div>` : ''}
+              ${r.proof_image ? `<div><strong>${escapeHtml(t('receipt_lbl'))}</strong> <a class="tx-history-proof-link" href="${escapeHtml(r.proof_image)}" target="_blank" rel="noopener">${escapeHtml(t('view_receipt'))}</a></div>` : ''}
+            </div>
+            ${r.admin_notes ? `<div class="tx-history-notes"><strong>${escapeHtml(t('notes_lbl'))}</strong> ${escapeHtml(r.admin_notes)}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+  }
 }
 
 async function loadRechargeInfo() {
@@ -837,64 +927,24 @@ async function loadRechargeInfo() {
   if (config && config.success) {
     state.publicConfig = config;
   }
-  if (data && data.success) {
-    el.rechargeAddressText.textContent = data.deposit_address;
-    if (data.qr_code) {
-      el.rechargeQrImg.src = data.qr_code;
-    }
-    const minDep = state.publicConfig?.min_deposit || 20;
-    const maxDep = state.publicConfig?.max_deposit || 100000;
-    const instrEl = document.getElementById('recharge-instruction-text');
-    if (instrEl) {
-      instrEl.textContent = `The deposit address only supports TRC20-USDT. Range: ${minDep} - ${maxDep} USDT`;
-    }
-  }
-
-  const listEl = document.getElementById('recharge-history-list');
-  if (listEl && recData && recData.success) {
-    const records = recData.records || [];
-    if (records.length === 0) {
-      listEl.innerHTML = '<div class="tx-history-empty">No deposit records yet.</div>';
-    } else {
-      listEl.innerHTML = records.map(r => {
-        const st = (r.status || 'pending').toLowerCase();
-        const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
-        return `
-          <div class="tx-history-item">
-            <div class="tx-history-top">
-              <span class="tx-history-amount">+${parseFloat(r.amount || 0).toFixed(2)} USDT</span>
-              <span class="tx-history-status ${stCls}">${escapeHtml(st)}</span>
-            </div>
-            <div class="tx-history-meta">
-              <div><strong>TXID:</strong> ${escapeHtml(r.txid || 'Not provided')}</div>
-              <div><strong>Submitted:</strong> ${escapeHtml((r.created_at || '').slice(0, 16))}</div>
-              ${r.processed_at ? `<div><strong>Processed:</strong> ${escapeHtml(r.processed_at.slice(0, 16))}</div>` : ''}
-              ${r.proof_image ? `<div><strong>Receipt:</strong> <a class="tx-history-proof-link" href="${escapeHtml(r.proof_image)}" target="_blank" rel="noopener">View uploaded receipt ↗</a></div>` : ''}
-            </div>
-            ${r.admin_notes ? `<div class="tx-history-notes"><strong>Notes:</strong> ${escapeHtml(r.admin_notes)}</div>` : ''}
-          </div>
-        `;
-      }).join('');
-    }
-  }
+  if (data) state.lastRechargeInfo = data;
+  if (recData) state.lastRechargeRecords = recData;
+  renderRechargeView();
 }
 
-// Quick Select Amount Chips
 window.setRechargeAmount = function(val) {
   el.depositAmountInput.value = val;
 };
 
-// Copy Deposit Address
 el.btnCopyAddress.addEventListener('click', () => {
   const addr = el.rechargeAddressText.textContent.trim();
   navigator.clipboard.writeText(addr);
-  el.btnCopyAddress.textContent = 'Copied!';
+  el.btnCopyAddress.textContent = t('copied');
   setTimeout(() => {
-    el.btnCopyAddress.textContent = 'Copy';
+    el.btnCopyAddress.textContent = t('copy');
   }, 1500);
 });
 
-// Submit Recharge Voucher
 el.btnIRecharged.addEventListener('click', async () => {
   const amount = el.depositAmountInput.value;
   const txid = el.depositTxidInput.value;
@@ -904,7 +954,7 @@ el.btnIRecharged.addEventListener('click', async () => {
   const maxDep = state.publicConfig?.max_deposit || 100000;
   const amtNum = parseFloat(amount);
   if (!amount || isNaN(amtNum) || amtNum < minDep || (maxDep > 0 && amtNum > maxDep)) {
-    alert(`Please enter a valid deposit amount between ${minDep} and ${maxDep} USDT.`);
+    alert(t('err_dep_range', { min: minDep, max: maxDep }));
     return;
   }
 
@@ -922,21 +972,65 @@ el.btnIRecharged.addEventListener('click', async () => {
 
   if (data.success) {
     showSuccessToast(() => {
-      alert('Deposit submitted! Your deposit details are saved below and awaiting approval.');
+      alert(t('msg_dep_submitted'));
       el.depositAmountInput.value = '';
       el.depositTxidInput.value = '';
       if (el.depositProofFile) el.depositProofFile.value = '';
       loadRechargeInfo();
     });
   } else {
-    alert(data.message || 'Failed to submit deposit.');
+    alert(tMsg(data.message) || t('err_dep_failed'));
   }
 });
 
 // -------------------------------------------------------------
 // 4. ORDER HISTORY & UNPREPARED ORDERS
 // -------------------------------------------------------------
+function renderOrdersData(data) {
+  if (!data || !data.success) return;
+  if (!data.orders || data.orders.length === 0) {
+    el.ordersListContainer.innerHTML = `
+      <div style="text-align: center; padding: 40px 16px; color: #94a3b8; font-size: 14px;">
+        ${escapeHtml(t('no_orders_found'))}
+      </div>
+    `;
+    return;
+  }
+
+  el.ordersListContainer.innerHTML = data.orders.map(o => {
+    const statusClass = o.status === 'completed' ? 'status-completed' : (o.status === 'unprepared' ? 'status-unprepared' : 'status-default');
+    const statusLabel = o.status === 'completed'
+      ? t('st_completed')
+      : (o.status === 'unprepared' ? t('st_unprepared') : String(o.status || '').toUpperCase());
+    return `
+    <div class="order-card">
+      <div class="order-card-head">
+        <span class="order-card-no">${escapeHtml(t('order_no', { no: o.order_no }))}</span>
+        <span class="order-card-status ${statusClass}">${escapeHtml(statusLabel)}</span>
+      </div>
+      <div class="order-card-body">
+        <img class="order-card-img" src="${escapeHtml(o.product_image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?w=100')}" alt="${escapeHtml(o.product_name || 'Product')}">
+        <div class="order-card-info">
+          <div class="order-card-title">${escapeHtml(o.product_name)}</div>
+          <div class="order-card-amount">USDT ${parseFloat(o.amount).toFixed(2)}</div>
+        </div>
+      </div>
+      <div class="order-card-footer">
+        <span>${escapeHtml(t('expected_return_lbl'))} <strong style="color: #ea580c;">+${parseFloat(o.commission).toFixed(2)} USDT</strong></span>
+        <span>${escapeHtml((o.created_at || '').slice(0, 16))}</span>
+      </div>
+      ${o.status === 'unprepared' ? `
+        <button type="button" class="order-card-btn" onclick="completeUnpreparedOrder(${o.id})">
+          ${escapeHtml(t('pay_complete_order'))}
+        </button>
+      ` : ''}
+    </div>
+    `;
+  }).join('');
+}
+
 async function loadOrders(status = 'all') {
+  state.lastOrdersStatus = status;
   document.querySelectorAll('.order-subtab').forEach(b => {
     if (b.dataset.sub === status) b.classList.add('active');
     else b.classList.remove('active');
@@ -944,46 +1038,11 @@ async function loadOrders(status = 'all') {
 
   const data = await api(`/orders?status=${status}`);
   if (data.success) {
-    if (!data.orders || data.orders.length === 0) {
-      el.ordersListContainer.innerHTML = `
-        <div style="text-align: center; padding: 40px 16px; color: #94a3b8; font-size: 14px;">
-          No orders found in this category.
-        </div>
-      `;
-      return;
-    }
-
-    el.ordersListContainer.innerHTML = data.orders.map(o => {
-      const statusClass = o.status === 'completed' ? 'status-completed' : (o.status === 'unprepared' ? 'status-unprepared' : 'status-default');
-      return `
-      <div class="order-card">
-        <div class="order-card-head">
-          <span class="order-card-no">Order #${o.order_no}</span>
-          <span class="order-card-status ${statusClass}">${o.status.toUpperCase()}</span>
-        </div>
-        <div class="order-card-body">
-          <img class="order-card-img" src="${o.product_image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?w=100'}" alt="${o.product_name || 'Product'}">
-          <div class="order-card-info">
-            <div class="order-card-title">${o.product_name}</div>
-            <div class="order-card-amount">USDT ${parseFloat(o.amount).toFixed(2)}</div>
-          </div>
-        </div>
-        <div class="order-card-footer">
-          <span>Expected Return: <strong style="color: #ea580c;">+${parseFloat(o.commission).toFixed(2)} USDT</strong></span>
-          <span>${(o.created_at || '').slice(0, 16)}</span>
-        </div>
-        ${o.status === 'unprepared' ? `
-          <button type="button" class="order-card-btn" onclick="completeUnpreparedOrder(${o.id})">
-            Pay &amp; Complete Order
-          </button>
-        ` : ''}
-      </div>
-      `;
-    }).join('');
+    state.lastOrdersData = data;
+    renderOrdersData(data);
   }
 }
 
-// Complete Unprepared Order
 window.completeUnpreparedOrder = async function(orderId) {
   const data = await api('/trade/complete-unprepared-order', {
     method: 'POST',
@@ -997,10 +1056,10 @@ window.completeUnpreparedOrder = async function(orderId) {
     });
   } else {
     if (data.code === 'INSUFFICIENT_BALANCE') {
-      alert(data.message);
+      alert(tMsg(data.message));
       switchTab('recharge');
     } else {
-      alert(data.message || 'Failed to complete order.');
+      alert(tMsg(data.message) || t('err_order_complete'));
     }
   }
 };
@@ -1012,48 +1071,55 @@ document.querySelectorAll('.order-subtab').forEach(b => {
 // -------------------------------------------------------------
 // 5. PERSONAL / PROFILE & WITHDRAWAL
 // -------------------------------------------------------------
+function renderUserProfile(user) {
+  if (!user) return;
+  el.profileUsername.textContent = user.username;
+  el.profileInviteCode.textContent = user.invite_code;
+  el.profileBalance.textContent = parseFloat(user.balance).toFixed(2);
+  el.profileFrozen.textContent = parseFloat(user.frozen_balance).toFixed(2);
+
+  const personalBen = document.getElementById('personal-today-benefits');
+  if (personalBen) {
+    personalBen.textContent = parseFloat(user.cycle_profit || 0).toFixed(2);
+  }
+
+  const deskBal = document.getElementById('desktop-header-balance');
+  if (deskBal) deskBal.textContent = parseFloat(user.balance).toFixed(2);
+  const deskUser = document.getElementById('desktop-header-username');
+  if (deskUser) deskUser.textContent = user.username;
+
+  const vipLvl = parseInt(user.vip_level || 1, 10);
+  const vipBadge = document.getElementById('profile-vip-badge');
+  if (vipBadge) vipBadge.textContent = t('vip_n', { n: vipLvl });
+  const vipMenuLabel = document.getElementById('profile-vip-label');
+  if (vipMenuLabel) {
+    vipMenuLabel.textContent = vipLvl >= 2
+      ? t('vip_active_lbl', { vip: vipLvl })
+      : t('vip_upgrade_lbl', { vip: vipLvl });
+  }
+
+  const partnerLabel = document.getElementById('profile-partner-label');
+  if (partnerLabel) {
+    partnerLabel.textContent = user.bound_partner_username
+      ? `${user.bound_partner_username} ›`
+      : `${t('not_bound')} ›`;
+  }
+}
+
 async function loadUserProfile() {
   const data = await api('/user/profile');
   if (data.success && data.user) {
     state.user = data.user;
-    el.profileUsername.textContent = data.user.username;
-    el.profileInviteCode.textContent = data.user.invite_code;
-    el.profileBalance.textContent = parseFloat(data.user.balance).toFixed(2);
-    el.profileFrozen.textContent = parseFloat(data.user.frozen_balance).toFixed(2);
-
-    const personalBen = document.getElementById('personal-today-benefits');
-    if (personalBen) {
-      personalBen.textContent = parseFloat(data.user.cycle_profit || 0).toFixed(2);
-    }
-
-    const deskBal = document.getElementById('desktop-header-balance');
-    if (deskBal) deskBal.textContent = parseFloat(data.user.balance).toFixed(2);
-    const deskUser = document.getElementById('desktop-header-username');
-    if (deskUser) deskUser.textContent = data.user.username;
-
-    const vipLvl = parseInt(data.user.vip_level || 1, 10);
-    const vipBadge = document.getElementById('profile-vip-badge');
-    if (vipBadge) vipBadge.textContent = `VIP ${vipLvl}`;
-    const vipMenuLabel = document.getElementById('profile-vip-label');
-    if (vipMenuLabel) {
-      vipMenuLabel.textContent = vipLvl >= 2 ? `VIP ${vipLvl} Active ›` : `VIP ${vipLvl} · Upgrade ›`;
-    }
-
-    const partnerLabel = document.getElementById('profile-partner-label');
-    if (partnerLabel) {
-      partnerLabel.textContent = data.user.bound_partner_username ? `${data.user.bound_partner_username} ›` : 'Not Bound ›';
-    }
+    renderUserProfile(data.user);
   }
 }
 
-async function loadWithdrawalView() {
-  const [profile, recData] = await Promise.all([
-    api('/user/profile'),
-    api('/withdraw/records')
-  ]);
-  if (profile && profile.success && profile.user) {
-    state.user = profile.user;
+function renderWithdrawalView() {
+  const minWith = state.publicConfig?.min_withdraw || 30;
+  if (el.withdrawAmountInput) {
+    el.withdrawAmountInput.placeholder = t('ph_min_withdraw', { min: minWith });
   }
+
   if (state.user) {
     el.withdrawAvailableBal.textContent = `${parseFloat(state.user.balance).toFixed(2)} USDT`;
     if (state.user.trc20_address && !el.withdrawAddressInput.value.trim()) {
@@ -1067,37 +1133,39 @@ async function loadWithdrawalView() {
         taskStatusEl.style.background = '#fff7ed';
         taskStatusEl.style.borderColor = '#fed7aa';
         taskStatusEl.style.color = '#ea580c';
-        taskStatusEl.innerHTML = `⚠️ Daily Task Progress: <strong>${completed} / ${max}</strong> (Must complete all tasks to unlock withdrawal)`;
+        taskStatusEl.innerHTML = t('withdraw_progress_locked', { completed, max });
       } else {
         taskStatusEl.style.background = '#f0fdf4';
         taskStatusEl.style.borderColor = '#bbf7d0';
         taskStatusEl.style.color = '#16a34a';
-        taskStatusEl.innerHTML = `✓ Daily Tasks Completed: <strong>${completed} / ${max}</strong> (Withdrawal Unlocked)`;
+        taskStatusEl.innerHTML = t('withdraw_progress_unlocked', { completed, max });
       }
     }
   }
 
   const listEl = document.getElementById('withdraw-history-list');
+  const recData = state.lastWithdrawRecords;
   if (listEl && recData && recData.success) {
     const records = recData.records || [];
     if (records.length === 0) {
-      listEl.innerHTML = '<div class="tx-history-empty">No withdrawal records yet.</div>';
+      listEl.innerHTML = `<div class="tx-history-empty">${escapeHtml(t('no_withdraw_records'))}</div>`;
     } else {
       listEl.innerHTML = records.map(w => {
         const st = (w.status || 'pending').toLowerCase();
         const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
+        const stLabel = t(`st_${st}`) !== `st_${st}` ? t(`st_${st}`) : st;
         return `
           <div class="tx-history-item">
             <div class="tx-history-top">
               <span class="tx-history-amount">${parseFloat(w.amount || 0).toFixed(2)} USDT</span>
-              <span class="tx-history-status ${stCls}">${escapeHtml(st)}</span>
+              <span class="tx-history-status ${stCls}">${escapeHtml(stLabel)}</span>
             </div>
             <div class="tx-history-meta">
-              <div><strong>TRC-20 Address:</strong> ${escapeHtml(w.trc20_address || '-')}</div>
-              <div><strong>Requested:</strong> ${escapeHtml((w.created_at || '').slice(0, 16))}</div>
-              ${w.processed_at ? `<div><strong>Processed:</strong> ${escapeHtml(w.processed_at.slice(0, 16))}</div>` : ''}
+              <div><strong>${escapeHtml(t('trc20_addr_short'))}</strong> ${escapeHtml(w.trc20_address || '-')}</div>
+              <div><strong>${escapeHtml(t('requested_lbl'))}</strong> ${escapeHtml((w.created_at || '').slice(0, 16))}</div>
+              ${w.processed_at ? `<div><strong>${escapeHtml(t('processed_lbl'))}</strong> ${escapeHtml(w.processed_at.slice(0, 16))}</div>` : ''}
             </div>
-            ${w.admin_notes ? `<div class="tx-history-notes"><strong>Notes:</strong> ${escapeHtml(w.admin_notes)}</div>` : ''}
+            ${w.admin_notes ? `<div class="tx-history-notes"><strong>${escapeHtml(t('notes_lbl'))}</strong> ${escapeHtml(w.admin_notes)}</div>` : ''}
           </div>
         `;
       }).join('');
@@ -1105,10 +1173,21 @@ async function loadWithdrawalView() {
   }
 }
 
+async function loadWithdrawalView() {
+  const [profile, recData] = await Promise.all([
+    api('/user/profile'),
+    api('/withdraw/records')
+  ]);
+  if (profile && profile.success && profile.user) {
+    state.user = profile.user;
+  }
+  if (recData) state.lastWithdrawRecords = recData;
+  renderWithdrawalView();
+}
+
 el.btnSubmitWithdraw.addEventListener('click', async () => {
-  // Check client task completion requirement
   if (state.user && state.user.completed_tasks < state.user.max_daily_tasks) {
-    alert(`You must complete all daily tasks (${state.user.completed_tasks}/${state.user.max_daily_tasks} completed) before submitting a withdrawal.`);
+    alert(t('err_withdraw_tasks', { done: state.user.completed_tasks, max: state.user.max_daily_tasks }));
     return;
   }
 
@@ -1120,11 +1199,11 @@ el.btnSubmitWithdraw.addEventListener('click', async () => {
   const maxWith = state.publicConfig?.max_withdraw || 50000;
   const amtNum = parseFloat(amount);
   if (!amount || isNaN(amtNum) || amtNum < minWith || (maxWith > 0 && amtNum > maxWith)) {
-    alert(`Please enter a valid withdrawal amount between ${minWith} and ${maxWith} USDT.`);
+    alert(t('err_withdraw_range', { min: minWith, max: maxWith }));
     return;
   }
   if (!address) {
-    alert('Please enter your TRC-20 destination address.');
+    alert(t('err_withdraw_addr'));
     return;
   }
 
@@ -1139,17 +1218,17 @@ el.btnSubmitWithdraw.addEventListener('click', async () => {
 
   if (data.success) {
     showSuccessToast(() => {
-      alert(data.message);
+      alert(tMsg(data.message));
       el.withdrawAmountInput.value = '';
       el.withdrawPinInput.value = '';
       loadWithdrawalView();
     });
   } else {
-    alert(data.message || 'Withdrawal failed.');
+    alert(tMsg(data.message) || t('err_withdraw_failed'));
   }
 });
 
-// VIP Membership & VIP 2 Upgrade Modal Logic
+// VIP Membership & Progressive Tier Upgrade Modal Logic (VIP 1 -> 2 -> 3 -> 4 -> 5 -> 6+)
 const modalVipUpgrade = document.getElementById('modal-vip-upgrade');
 
 window.openVipModal = async function() {
@@ -1158,12 +1237,13 @@ window.openVipModal = async function() {
   await loadVipStatusModal();
 };
 
-async function loadVipStatusModal() {
-  const data = await api('/vip/status');
+function renderVipStatusModal(data) {
   if (!data || !data.success) return;
 
-  const curr = data.current_tier || { name: `VIP ${data.current_vip}`, daily_tasks: 60, commission_rate: 0.006 };
-  const vip2 = data.vip2_tier || { name: 'VIP 2', daily_tasks: 70, commission_rate: 0.008 };
+  const currVip = parseInt(data.current_vip || 1, 10);
+  const nextVip = parseInt(data.next_vip || (currVip + 1), 10);
+  const curr = data.current_tier || { name: t('vip_n', { n: currVip }), daily_tasks: 60, commission_rate: 0.006, max_profit: 10 };
+  const nextTier = data.next_tier || data.vip2_tier || { name: t('vip_n', { n: nextVip }), daily_tasks: 70, commission_rate: 0.008, max_profit: 20 };
   const c = data.criteria || {};
   const p = data.progress || {};
 
@@ -1171,28 +1251,43 @@ async function loadVipStatusModal() {
   const currSpecsEl = document.getElementById('vip-curr-specs');
   const nextNameEl = document.getElementById('vip-next-name');
   const nextSpecsEl = document.getElementById('vip-next-specs');
-  if (currNameEl) currNameEl.textContent = curr.name;
-  if (currSpecsEl) currSpecsEl.textContent = `${curr.daily_tasks} Tasks · ${(curr.commission_rate * 100).toFixed(2)}% Rate · Cap $${parseFloat(curr.max_profit || 10).toFixed(2)}`;
-  if (nextNameEl) nextNameEl.textContent = vip2.name;
-  if (nextSpecsEl) nextSpecsEl.textContent = `${vip2.daily_tasks} Tasks · ${(vip2.commission_rate * 100).toFixed(2)}% Rate · Cap $${parseFloat(vip2.max_profit || 20).toFixed(2)}`;
+  const critTitleEl = document.getElementById('vip-criteria-title');
+
+  if (currNameEl) currNameEl.textContent = t('vip_n', { n: currVip });
+  if (currSpecsEl) {
+    currSpecsEl.textContent = t('vip_specs', {
+      tasks: curr.daily_tasks,
+      rate: (parseFloat(curr.commission_rate || 0.006) * 100).toFixed(2),
+      cap: parseFloat(curr.max_profit || 10).toFixed(2)
+    });
+  }
+  if (nextNameEl) nextNameEl.textContent = t('vip_n', { n: nextVip });
+  if (nextSpecsEl) {
+    nextSpecsEl.textContent = t('vip_specs', {
+      tasks: nextTier.daily_tasks,
+      rate: (parseFloat(nextTier.commission_rate || 0.008) * 100).toFixed(2),
+      cap: parseFloat(nextTier.max_profit || 20).toFixed(2)
+    });
+  }
+  if (critTitleEl) critTitleEl.textContent = t('vip_criteria_title', { vip: nextVip });
 
   const critList = document.getElementById('vip-criteria-list');
   if (critList) {
     const rows = [
       {
-        label: `Minimum Balance: ${parseFloat(c.min_balance || 0).toFixed(2)} USDT`,
+        label: t('vip_min_bal', { val: parseFloat(c.min_balance || 0).toFixed(2) }),
         val: `${parseFloat(p.balance || 0).toFixed(2)} / ${parseFloat(c.min_balance || 0).toFixed(2)}`,
         met: !!p.balance_met
       },
       {
-        label: `Completed Orders: ${c.min_orders || 0}`,
+        label: t('vip_min_orders', { val: c.min_orders || 0 }),
         val: `${p.completed_orders || 0} / ${c.min_orders || 0}`,
         met: !!p.orders_met
       }
     ];
     if ((c.min_referrals || 0) > 0) {
       rows.push({
-        label: `Active Referrals: ${c.min_referrals}`,
+        label: t('vip_min_refs', { val: c.min_referrals }),
         val: `${p.referrals || 0} / ${c.min_referrals}`,
         met: !!p.referrals_met
       });
@@ -1200,10 +1295,10 @@ async function loadVipStatusModal() {
     critList.innerHTML = rows.map(r => `
       <div class="vip-crit-row ${r.met ? 'met' : ''}">
         <div>
-          <div style="font-weight:600; color:#0f172a;">${r.label}</div>
-          <div style="font-size:11px; color:#64748b;">Current: ${r.val}</div>
+          <div style="font-weight:600; color:#0f172a;">${escapeHtml(r.label)}</div>
+          <div style="font-size:11px; color:#64748b;">${escapeHtml(t('vip_current_val', { val: r.val }))}</div>
         </div>
-        <span class="vip-crit-badge ${r.met ? 'met' : 'unmet'}">${r.met ? '✓ Met' : 'Pending'}</span>
+        <span class="vip-crit-badge ${r.met ? 'met' : 'unmet'}">${escapeHtml(r.met ? t('vip_met') : t('vip_pending'))}</span>
       </div>
     `).join('');
   }
@@ -1211,24 +1306,21 @@ async function loadVipStatusModal() {
   const policyEl = document.getElementById('vip-approval-policy');
   if (policyEl) {
     policyEl.textContent = c.require_approval
-      ? '🛡️ Admin Verification Policy: Once all criteria are met, submit an upgrade application for administrator approval.'
-      : '⚡ Instant Upgrade Policy: VIP 2 unlocks automatically once all criteria above are met.';
+      ? t('vip_policy_admin')
+      : t('vip_policy_instant', { vip: nextVip });
   }
 
   const btnReq = document.getElementById('btn-request-vip2');
   if (btnReq) {
-    if (data.current_vip >= 2) {
+    if (data.pending_request) {
       btnReq.disabled = true;
-      btnReq.textContent = `✓ VIP ${data.current_vip} Active`;
-    } else if (data.pending_request) {
-      btnReq.disabled = true;
-      btnReq.textContent = '⏳ VIP 2 Request Pending Admin Approval';
+      btnReq.textContent = t('vip_btn_pending', { vip: data.pending_request.requested_vip || nextVip });
     } else if (data.eligible) {
       btnReq.disabled = false;
-      btnReq.textContent = 'Apply for VIP 2 Upgrade';
+      btnReq.textContent = t('vip_btn_apply', { vip: nextVip });
     } else {
       btnReq.disabled = true;
-      btnReq.textContent = 'Meet Criteria Above to Apply for VIP 2';
+      btnReq.textContent = t('vip_btn_meet', { vip: nextVip });
     }
   }
 
@@ -1236,28 +1328,36 @@ async function loadVipStatusModal() {
   if (histEl) {
     const reqs = data.requests || [];
     if (reqs.length === 0) {
-      histEl.innerHTML = '<div class="tx-history-empty">No VIP upgrade requests yet.</div>';
+      histEl.innerHTML = `<div class="tx-history-empty">${escapeHtml(t('vip_no_requests'))}</div>`;
     } else {
       histEl.innerHTML = reqs.map(r => {
         const st = (r.status || 'pending').toLowerCase();
         const stCls = st === 'approved' ? 'st-approved' : (st === 'rejected' ? 'st-rejected' : 'st-pending');
+        const stLabel = t(`st_${st}`) !== `st_${st}` ? t(`st_${st}`) : st;
         return `
           <div class="tx-history-item">
             <div class="tx-history-top">
-              <span class="tx-history-amount">VIP ${r.current_vip} → VIP ${r.requested_vip}</span>
-              <span class="tx-history-status ${stCls}">${escapeHtml(st)}</span>
+              <span class="tx-history-amount">${escapeHtml(t('vip_n', { n: r.current_vip }))} → ${escapeHtml(t('vip_n', { n: r.requested_vip }))}</span>
+              <span class="tx-history-status ${stCls}">${escapeHtml(stLabel)}</span>
             </div>
             <div class="tx-history-meta">
-              <div><strong>Snapshot:</strong> Bal ${parseFloat(r.user_balance || 0).toFixed(2)} USDT · ${r.user_completed_orders || 0} Orders · ${r.user_referrals || 0} Refs</div>
-              <div><strong>Requested:</strong> ${escapeHtml((r.created_at || '').slice(0, 16))}</div>
-              ${r.processed_at ? `<div><strong>Reviewed:</strong> ${escapeHtml(r.processed_at.slice(0, 16))}</div>` : ''}
+              <div><strong>${escapeHtml(t('vip_snapshot'))}</strong> ${escapeHtml(t('balance'))} ${parseFloat(r.user_balance || 0).toFixed(2)} USDT · ${escapeHtml(t('vip_orders_count', { n: r.user_completed_orders || 0 }))} · ${escapeHtml(t('vip_refs_count', { n: r.user_referrals || 0 }))}</div>
+              <div><strong>${escapeHtml(t('requested_lbl'))}</strong> ${escapeHtml((r.created_at || '').slice(0, 16))}</div>
+              ${r.processed_at ? `<div><strong>${escapeHtml(t('vip_reviewed'))}</strong> ${escapeHtml(r.processed_at.slice(0, 16))}</div>` : ''}
             </div>
-            ${r.admin_notes ? `<div class="tx-history-notes"><strong>Admin Notes:</strong> ${escapeHtml(r.admin_notes)}</div>` : ''}
+            ${r.admin_notes ? `<div class="tx-history-notes"><strong>${escapeHtml(t('vip_admin_notes'))}</strong> ${escapeHtml(r.admin_notes)}</div>` : ''}
           </div>
         `;
       }).join('');
     }
   }
+}
+
+async function loadVipStatusModal() {
+  const data = await api('/vip/status');
+  if (!data || !data.success) return;
+  state.lastVipData = data;
+  renderVipStatusModal(data);
 }
 
 document.getElementById('menu-btn-vip')?.addEventListener('click', window.openVipModal);
@@ -1269,20 +1369,24 @@ modalVipUpgrade?.addEventListener('click', (e) => {
 
 document.getElementById('btn-request-vip2')?.addEventListener('click', async () => {
   const btn = document.getElementById('btn-request-vip2');
+  const nextVip = state.lastVipData?.next_vip || ((state.lastVipData?.current_vip || 1) + 1);
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Submitting...';
+    btn.textContent = t('vip_btn_submitting');
   }
-  const data = await api('/vip/request-upgrade', { method: 'POST' });
+  const data = await api('/vip/request-upgrade', {
+    method: 'POST',
+    body: JSON.stringify({ target_vip: nextVip })
+  });
   if (data.success) {
     showSuccessToast(() => {
-      alert(data.message);
+      alert(tMsg(data.message));
       loadVipStatusModal();
       loadUserProfile();
       loadTradeStatus();
     });
   } else {
-    alert(data.message || 'Unable to submit VIP 2 upgrade request.');
+    alert(tMsg(data.message) || t('err_vip_req', { vip: nextVip }));
     loadVipStatusModal();
   }
 });
@@ -1291,17 +1395,17 @@ document.getElementById('btn-request-vip2')?.addEventListener('click', async () 
 document.getElementById('menu-btn-recharge').addEventListener('click', () => switchTab('recharge'));
 document.getElementById('menu-btn-withdraw').addEventListener('click', () => switchTab('withdraw'));
 document.getElementById('menu-btn-trc20').addEventListener('click', async () => {
-  const newAddr = prompt('Enter your TRC-20 USDT Receiving Wallet Address:', state.user?.trc20_address || '');
+  const newAddr = prompt(t('prompt_trc20'), state.user?.trc20_address || '');
   if (newAddr && newAddr.trim()) {
     const data = await api('/user/update-trc20', {
       method: 'POST',
       body: JSON.stringify({ trc20_address: newAddr.trim() })
     });
     if (data.success) {
-      alert('TRC-20 address successfully bound to account!');
+      alert(t('msg_trc20_saved'));
       loadUserProfile();
     } else {
-      alert(data.message || 'Failed to update TRC-20 address.');
+      alert(tMsg(data.message) || t('err_trc20_failed'));
     }
   }
 });
@@ -1309,6 +1413,40 @@ document.getElementById('menu-btn-support').addEventListener('click', () => {
   window.open(state.publicConfig.customer_service_url || 'https://t.me/review_robot_support', '_blank');
 });
 document.getElementById('menu-btn-logout').addEventListener('click', logoutUser);
+
+// Language Picker Modal
+const modalLangPicker = document.getElementById('modal-language-picker');
+function openLanguagePickerModal() {
+  if (!modalLangPicker) return;
+  if (window.I18N) window.I18N.populateLanguageSelectors();
+  modalLangPicker.classList.add('active');
+}
+function closeLanguagePickerModal() {
+  modalLangPicker?.classList.remove('active');
+}
+document.getElementById('btn-mobile-lang-picker')?.addEventListener('click', openLanguagePickerModal);
+document.getElementById('menu-btn-language')?.addEventListener('click', openLanguagePickerModal);
+document.getElementById('btn-close-lang-picker')?.addEventListener('click', closeLanguagePickerModal);
+document.getElementById('btn-cancel-lang-picker')?.addEventListener('click', closeLanguagePickerModal);
+modalLangPicker?.addEventListener('click', (e) => {
+  if (e.target === modalLangPicker) closeLanguagePickerModal();
+});
+
+// Global language refresh hook invoked by i18n.js whenever language changes
+window.onLanguageChanged = function() {
+  updateHeaderTitle(state.currentTab);
+  renderCurrentTickerText();
+  renderHallOfFame();
+  renderHelpVipTable();
+  if (state.lastTradeData) renderTradeData(state.lastTradeData);
+  if (state.lastTeamData) renderTeamData(state.lastTeamData);
+  renderRechargeView();
+  if (state.lastOrdersData) renderOrdersData(state.lastOrdersData);
+  if (state.user) renderUserProfile(state.user);
+  renderWithdrawalView();
+  if (state.lastVipData) renderVipStatusModal(state.lastVipData);
+  closeLanguagePickerModal();
+};
 
 // Header Back Button
 el.headerBackBtn?.addEventListener('click', () => {
@@ -1352,6 +1490,7 @@ document.getElementById('btn-confirm-about')?.addEventListener('click', () => {
 
 const modalHelp = document.getElementById('modal-help-guide');
 document.getElementById('btn-service-help')?.addEventListener('click', () => {
+  renderHelpVipTable();
   modalHelp?.classList.add('active');
 });
 document.getElementById('btn-close-help')?.addEventListener('click', () => {
@@ -1369,7 +1508,10 @@ const certPreviewMeta = document.getElementById('cert-preview-meta');
 
 function openCertificateModal(card) {
   const src = card.getAttribute('data-cert-src');
-  const title = card.getAttribute('data-cert-title') || 'Official Certificate';
+  const titleKey = card.getAttribute('data-cert-title-key');
+  const title = (titleKey && t(titleKey) !== titleKey)
+    ? t(titleKey)
+    : (card.getAttribute('data-cert-title') || t('cert_official'));
   const meta = card.getAttribute('data-cert-meta') || '';
   if (!src || !modalCertPreview) return;
   if (certPreviewImg) {
@@ -1407,6 +1549,7 @@ document.getElementById('btn-confirm-cert-preview')?.addEventListener('click', c
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeCertificateModal();
+    closeLanguagePickerModal();
     modalAbout?.classList.remove('active');
     modalHelp?.classList.remove('active');
   }
@@ -1425,7 +1568,12 @@ document.getElementById('partner-next-btn')?.addEventListener('click', () => {
 // APP INITIALIZATION
 // -------------------------------------------------------------
 async function init() {
-  // Check URL query for referral code e.g. ?ref=CODE
+  if (window.I18N) {
+    window.I18N.populateLanguageSelectors();
+    window.I18N.applyTranslations();
+  }
+  renderHelpVipTable();
+
   const urlParams = new URLSearchParams(window.location.search);
   const refParam = urlParams.get('ref') || urlParams.get('code');
   if (refParam) {
@@ -1434,13 +1582,11 @@ async function init() {
     setAuthMode('register');
   }
 
-  // Load public settings
   const config = await api('/system/public-config');
   if (config && config.success) {
     state.publicConfig = config;
   }
 
-  // Verify stored token if present
   if (state.token) {
     const res = await api('/user/profile');
     if (res && res.success && res.user) {
@@ -1448,15 +1594,12 @@ async function init() {
       showAppMain();
       return;
     } else {
-      // Stale or invalid token
       logoutUser();
       return;
     }
   }
 
-  // If no token exists: Show Sign In / Sign Up Gate directly!
   showAuthGate();
 }
 
-// Start application
 init();

@@ -173,6 +173,9 @@ function initDatabase() {
   try {
     db.exec("ALTER TABLE users ADD COLUMN created_by_admin TEXT DEFAULT NULL;");
   } catch (e) {}
+  try {
+    db.exec("ALTER TABLE users ADD COLUMN partner_bound_at TEXT DEFAULT NULL;");
+  } catch (e) {}
 
   // Migration: Ensure lucky_order_triggers has minus_amount
   try {
@@ -192,6 +195,7 @@ function initDatabase() {
     max_withdraw: '50000',
     default_commission_rate: '0.006',
     default_daily_tasks: '60',
+    default_max_profit: '10.00',
     customer_service_url: 'https://t.me/review_robot_support',
     customer_service_whatsapp: '+1 (555) 789-2026',
     admin_secret_path: '/secret-admin-portal-xyz',
@@ -205,6 +209,24 @@ function initDatabase() {
     vip2_commission_rate: '0.008',
     vip2_max_profit: '20.00',
     vip2_require_approval: '1',
+    vip3_daily_tasks: '80',
+    vip3_commission_rate: '0.010',
+    vip3_max_profit: '35.00',
+    vip3_min_balance: '1500',
+    vip3_min_orders: '140',
+    vip3_min_referrals: '5',
+    vip4_daily_tasks: '90',
+    vip4_commission_rate: '0.012',
+    vip4_max_profit: '60.00',
+    vip4_min_balance: '3000',
+    vip4_min_orders: '230',
+    vip4_min_referrals: '10',
+    vip5_daily_tasks: '100',
+    vip5_commission_rate: '0.015',
+    vip5_max_profit: '100.00',
+    vip5_min_balance: '5000',
+    vip5_min_orders: '330',
+    vip5_min_referrals: '15',
     announcement: 'Welcome to Review Robot platform! Complete daily product reviews to earn high USDT commissions.'
   };
 

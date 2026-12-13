@@ -12,7 +12,7 @@ function authMiddleware(req, res, next) {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    const user = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, vip_level, trc20_address, status FROM users WHERE id = ?').get(decoded.id);
+    const user = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, bound_partner_id, bound_partner_username, trc20_address, status FROM users WHERE id = ?').get(decoded.id);
 
     if (!user) {
       return res.status(401).json({ success: false, message: 'User not found or session expired.' });

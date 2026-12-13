@@ -10,7 +10,9 @@ const adminState = {
   token: localStorage.getItem('rr_admin_token') || '',
   admin: JSON.parse(localStorage.getItem('rr_admin_user') || 'null'),
   currentSection: 'overview',
-  activeUserId: null
+  activeUserId: null,
+  usersList: [],
+  usersSearchQuery: ''
 };
 
 // API Fetch with Admin Auth
@@ -154,7 +156,7 @@ function switchAdminSection(secName) {
   const titles = {
     overview: 'Dashboard Overview',
     users: 'Users Management & Task Controls',
-    'vip-control': 'VIP 2 & Tier Control',
+    'vip-control': 'VIP & Tier Control',
     'invite-codes': 'Code & Token Generator',
     'lucky-orders': 'Lucky Orders Injector',
     recharges: 'Recharge Approvals',
@@ -203,6 +205,127 @@ async function loadDashboardStats() {
 // -------------------------------------------------------------
 // 2. USERS MANAGEMENT (Create, Delete, Freeze, Adjust, Start/Stop Tasks)
 // -------------------------------------------------------------
+function filterUsersList(users, rawQuery) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) return users;
+  const cleanIdQuery = q.startsWith('#') ? q.slice(1) : q;
+  return users.filter(u => {
+    const idStr = String(u.id || '');
+    const username = String(u.username || '').toLowerCase();
+    const inviteCode = String(u.invite_code || '').toLowerCase();
+    const invitedBy = String(u.invited_by || '').toLowerCase();
+    const partner = String(u.bound_partner_username || '').toLowerCase();
+    const agent = String(u.assigned_admin_username || u.created_by_admin || '').toLowerCase();
+    const status = String(u.status || '').toLowerCase();
+    const vipStr = `vip ${u.vip_level || 1}`;
+    const vipCompact = `vip${u.vip_level || 1}`;
+    return (
+      idStr === cleanIdQuery ||
+      idStr.includes(cleanIdQuery) ||
+      username.includes(q) ||
+      inviteCode.includes(q) ||
+      invitedBy.includes(q) ||
+      partner.includes(q) ||
+      agent.includes(q) ||
+      status.includes(q) ||
+      vipStr.includes(q) ||
+      vipCompact.includes(q)
+    );
+  });
+}
+
+function renderUsersTable() {
+  const isSuper = adminState.admin?.role === 'superadmin';
+  const tbody = document.getElementById('admin-users-table-body');
+  const countEl = document.getElementById('admin-users-count');
+  const clearBtn = document.getElementById('btn-clear-users-search');
+  if (!tbody) return;
+
+  const allUsers = adminState.usersList || [];
+  const filtered = filterUsersList(allUsers, adminState.usersSearchQuery);
+
+  if (clearBtn) {
+    clearBtn.style.display = adminState.usersSearchQuery ? 'inline-block' : 'none';
+  }
+  if (countEl) {
+    countEl.textContent = adminState.usersSearchQuery
+      ? `${filtered.length} of ${allUsers.length} users`
+      : `${allUsers.length} user${allUsers.length === 1 ? '' : 's'}`;
+  }
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#94a3b8;">${
+      adminState.usersSearchQuery
+        ? `No users match "${adminState.usersSearchQuery.replace(/[<>&"]/g, '')}"`
+        : 'No clients found for your account'
+    }</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(u => {
+    const agentLabel = u.assigned_admin_username || u.created_by_admin || (u.invited_by || 'Direct');
+    return `
+      <tr>
+        <td>#${u.id}</td>
+        <td>
+          <strong style="color:#fff;">${u.username}</strong>
+          <div style="font-size:11px; color:#94a3b8;">VIP ${u.vip_level}</div>
+        </td>
+        <td>
+          <div style="font-weight:700; color:${parseFloat(u.balance) < 0 ? '#ef4444' : '#10b981'}; font-size:14px;">
+            ${parseFloat(u.balance).toFixed(2)} USDT
+          </div>
+          ${u.frozen_balance > 0 ? `<div style="font-size:11px; color:#ef4444;">Frozen: ${parseFloat(u.frozen_balance).toFixed(2)}</div>` : ''}
+        </td>
+        <td>
+          <strong>${u.completed_tasks} / ${u.max_daily_tasks}</strong>
+          <div style="font-size:11px; color:#38bdf8;">Max Profit: ${parseFloat(u.max_profit || 10).toFixed(2)}</div>
+          <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:11px;" onclick="openAdjustTasksModal(${u.id}, '${u.username}', ${u.completed_tasks}, ${u.max_daily_tasks}, ${u.max_profit || 10.00}, ${u.tasks_allowed})">✏️ Tasks/Profit</button>
+        </td>
+        <td>
+          <span class="badge-status ${u.tasks_allowed != 0 ? 'badge-active' : 'badge-suspended'}" style="font-size:11px;">
+            ${u.tasks_allowed != 0 ? '✓ Allowed' : '⏸ Paused'}
+          </span>
+          <button class="btn-sm ${u.tasks_allowed != 0 ? 'btn-danger-sm' : 'btn-success-sm'}" style="margin-top:4px; font-size:11px; display:block;" onclick="toggleUserTasks(${u.id})">
+            ${u.tasks_allowed != 0 ? '⏹ Pause Tasks' : '▶ Start Tasks'}
+          </button>
+        </td>
+        <td>
+          ${u.bound_partner_username ? `
+            <div style="font-weight:700; color:#10b981; font-size:13px;">🔗 ${u.bound_partner_username}</div>
+            <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="promptBindPartner(${u.id}, '${u.username}', '${u.bound_partner_username}')">Change</button>
+          ` : `
+            <span style="color:#64748b; font-size:12px;">None</span>
+            <button class="btn-sm btn-primary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px; display:block;" onclick="promptBindPartner(${u.id}, '${u.username}', '')">+ Bind</button>
+          `}
+          ${parseFloat(u.team_commission_unclaimed || 0) > 0 ? `<div style="font-size:10px; color:#f59e0b; font-weight:700; margin-top:3px;">Unclaimed: ${parseFloat(u.team_commission_unclaimed).toFixed(2)}</div>` : ''}
+        </td>
+        <td><code style="color:#ea580c; font-weight:700;">${u.invite_code}</code></td>
+        <td>
+          <div style="font-weight:600; color:#cbd5e1; font-size:12px;">${agentLabel}</div>
+          ${isSuper ? `<button class="btn-sm btn-secondary-sm" style="margin-top:3px; font-size:10px; padding:2px 6px;" onclick="openAssignAgentModal(${u.id}, '${u.username}', '${agentLabel}')">Assign</button>` : ''}
+        </td>
+        <td>
+          <span class="badge-status ${u.status === 'active' ? 'badge-active' : 'badge-suspended'}">${u.status}</span>
+        </td>
+        <td>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-sm btn-info-sm" style="background:#0284c7; color:#fff;" onclick="viewUserTasks(${u.id}, '${u.username}')">📋 Tasks</button>
+            <button class="btn-sm" style="background:#ca8a04; color:#fff;" onclick="openSetVipModal(${u.id}, '${u.username}', ${u.vip_level || 1}, ${u.max_daily_tasks || 60}, ${u.max_profit || 10})">👑 VIP</button>
+            <button class="btn-sm btn-primary-sm" onclick="openAdjustBalModal(${u.id}, '${u.username}', ${u.balance})">± Bal</button>
+            <button class="btn-sm btn-success-sm" style="background:#10b981; color:#fff;" onclick="openCreditCommModal(${u.id}, '${u.username}')">+ Comm</button>
+            <button class="btn-sm btn-warning-sm" style="background:#f59e0b; color:#fff;" onclick="prepareLuckyOrderForUser(${u.id})">✨ Lucky</button>
+            <button class="btn-sm ${u.status === 'active' ? 'btn-secondary-sm' : 'btn-success-sm'}" onclick="toggleUserStatus(${u.id})">
+              ${u.status === 'active' ? 'Freeze' : 'Unfreeze'}
+            </button>
+            ${isSuper ? `<button class="btn-sm btn-danger-sm" onclick="deleteUser(${u.id}, '${u.username}')">Delete</button>` : ''}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
 async function loadUsersTable() {
   const isSuper = adminState.admin?.role === 'superadmin';
   const banner = document.getElementById('users-scope-banner');
@@ -223,76 +346,22 @@ async function loadUsersTable() {
 
   const data = await adminApi('/users');
   if (data.success) {
-    const tbody = document.getElementById('admin-users-table-body');
-    if (!data.users || data.users.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#94a3b8;">No clients found for your account</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = data.users.map(u => {
-      const agentLabel = u.assigned_admin_username || u.created_by_admin || (u.invited_by || 'Direct');
-      return `
-        <tr>
-          <td>#${u.id}</td>
-          <td>
-            <strong style="color:#fff;">${u.username}</strong>
-            <div style="font-size:11px; color:#94a3b8;">VIP ${u.vip_level}</div>
-          </td>
-          <td>
-            <div style="font-weight:700; color:${parseFloat(u.balance) < 0 ? '#ef4444' : '#10b981'}; font-size:14px;">
-              ${parseFloat(u.balance).toFixed(2)} USDT
-            </div>
-            ${u.frozen_balance > 0 ? `<div style="font-size:11px; color:#ef4444;">Frozen: ${parseFloat(u.frozen_balance).toFixed(2)}</div>` : ''}
-          </td>
-          <td>
-            <strong>${u.completed_tasks} / ${u.max_daily_tasks}</strong>
-            <div style="font-size:11px; color:#38bdf8;">Max Profit: ${parseFloat(u.max_profit || 10).toFixed(2)}</div>
-            <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:11px;" onclick="openAdjustTasksModal(${u.id}, '${u.username}', ${u.completed_tasks}, ${u.max_daily_tasks}, ${u.max_profit || 10.00}, ${u.tasks_allowed})">✏️ Tasks/Profit</button>
-          </td>
-          <td>
-            <span class="badge-status ${u.tasks_allowed != 0 ? 'badge-active' : 'badge-suspended'}" style="font-size:11px;">
-              ${u.tasks_allowed != 0 ? '✓ Allowed' : '⏸ Paused'}
-            </span>
-            <button class="btn-sm ${u.tasks_allowed != 0 ? 'btn-danger-sm' : 'btn-success-sm'}" style="margin-top:4px; font-size:11px; display:block;" onclick="toggleUserTasks(${u.id})">
-              ${u.tasks_allowed != 0 ? '⏹ Pause Tasks' : '▶ Start Tasks'}
-            </button>
-          </td>
-          <td>
-            ${u.bound_partner_username ? `
-              <div style="font-weight:700; color:#10b981; font-size:13px;">🔗 ${u.bound_partner_username}</div>
-              <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="promptBindPartner(${u.id}, '${u.username}', '${u.bound_partner_username}')">Change</button>
-            ` : `
-              <span style="color:#64748b; font-size:12px;">None</span>
-              <button class="btn-sm btn-primary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px; display:block;" onclick="promptBindPartner(${u.id}, '${u.username}', '')">+ Bind</button>
-            `}
-            ${parseFloat(u.team_commission_unclaimed || 0) > 0 ? `<div style="font-size:10px; color:#f59e0b; font-weight:700; margin-top:3px;">Unclaimed: ${parseFloat(u.team_commission_unclaimed).toFixed(2)}</div>` : ''}
-          </td>
-          <td><code style="color:#ea580c; font-weight:700;">${u.invite_code}</code></td>
-          <td>
-            <div style="font-weight:600; color:#cbd5e1; font-size:12px;">${agentLabel}</div>
-            ${isSuper ? `<button class="btn-sm btn-secondary-sm" style="margin-top:3px; font-size:10px; padding:2px 6px;" onclick="openAssignAgentModal(${u.id}, '${u.username}', '${agentLabel}')">Assign</button>` : ''}
-          </td>
-          <td>
-            <span class="badge-status ${u.status === 'active' ? 'badge-active' : 'badge-suspended'}">${u.status}</span>
-          </td>
-          <td>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="btn-sm btn-info-sm" style="background:#0284c7; color:#fff;" onclick="viewUserTasks(${u.id}, '${u.username}')">📋 Tasks</button>
-              <button class="btn-sm" style="background:#ca8a04; color:#fff;" onclick="openSetVipModal(${u.id}, '${u.username}', ${u.vip_level || 1}, ${u.max_daily_tasks || 60}, ${u.max_profit || 10})">👑 VIP</button>
-              <button class="btn-sm btn-primary-sm" onclick="openAdjustBalModal(${u.id}, '${u.username}', ${u.balance})">± Bal</button>
-              <button class="btn-sm btn-success-sm" style="background:#10b981; color:#fff;" onclick="openCreditCommModal(${u.id}, '${u.username}')">+ Comm</button>
-              <button class="btn-sm btn-warning-sm" style="background:#f59e0b; color:#fff;" onclick="prepareLuckyOrderForUser(${u.id})">✨ Lucky</button>
-              <button class="btn-sm ${u.status === 'active' ? 'btn-secondary-sm' : 'btn-success-sm'}" onclick="toggleUserStatus(${u.id})">
-                ${u.status === 'active' ? 'Freeze' : 'Unfreeze'}
-              </button>
-              ${isSuper ? `<button class="btn-sm btn-danger-sm" onclick="deleteUser(${u.id}, '${u.username}')">Delete</button>` : ''}
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
+    adminState.usersList = data.users || [];
+    renderUsersTable();
   }
 }
+
+document.getElementById('admin-users-search')?.addEventListener('input', (e) => {
+  adminState.usersSearchQuery = e.target.value || '';
+  renderUsersTable();
+});
+
+document.getElementById('btn-clear-users-search')?.addEventListener('click', () => {
+  adminState.usersSearchQuery = '';
+  const searchInput = document.getElementById('admin-users-search');
+  if (searchInput) searchInput.value = '';
+  renderUsersTable();
+});
 
 // Toggle User Tasks Allowed (Start/Stop Tasks)
 window.toggleUserTasks = async function(id) {
@@ -493,27 +562,51 @@ window.closeModal = function(modalId) {
 };
 
 // -------------------------------------------------------------
-// 2.5 VIP 2 CRITERIA, REQUESTS & DIRECT USER TIER CONTROL
+// 2.5 VIP CRITERIA, REQUESTS & DIRECT USER TIER CONTROL
 // -------------------------------------------------------------
-const VIP_TIER_DEFAULTS = {
-  1: { tasks: 60, profit: 10 },
-  2: { tasks: 70, profit: 20 },
-  3: { tasks: 80, profit: 35 },
-  4: { tasks: 90, profit: 60 },
-  5: { tasks: 100, profit: 100 }
-};
+function getAdminVipDefaults(level) {
+  const lvl = Math.max(1, parseInt(level, 10) || 1);
+  const presets = {
+    1: { tasks: 60, profit: 10 },
+    2: { tasks: 70, profit: 20 },
+    3: { tasks: 80, profit: 35 },
+    4: { tasks: 90, profit: 60 },
+    5: { tasks: 100, profit: 100 }
+  };
+  if (presets[lvl]) return presets[lvl];
+  return {
+    tasks: 100 + (lvl - 5) * 10,
+    profit: 100 + (lvl - 5) * 50
+  };
+}
+
+document.getElementById('newuser-vip')?.addEventListener('change', (e) => {
+  const def = getAdminVipDefaults(e.target.value);
+  const tIn = document.getElementById('newuser-tasks');
+  const pIn = document.getElementById('newuser-maxprofit');
+  if (tIn) tIn.value = def.tasks;
+  if (pIn) pIn.value = def.profit.toFixed(2);
+});
 
 window.openSetVipModal = function(userId, username, currVip, currTasks, currProfit) {
   adminState.activeUserId = userId;
   document.getElementById('vip-modal-username').textContent = username;
-  document.getElementById('vip-modal-level').value = String(currVip || 1);
+  const lvlSelect = document.getElementById('vip-modal-level');
+  const targetVal = String(currVip || 1);
+  if (lvlSelect && !Array.from(lvlSelect.options).some(opt => opt.value === targetVal)) {
+    const opt = document.createElement('option');
+    opt.value = targetVal;
+    opt.textContent = `VIP ${targetVal}`;
+    lvlSelect.appendChild(opt);
+  }
+  if (lvlSelect) lvlSelect.value = targetVal;
   document.getElementById('vip-modal-tasks').value = currTasks || 60;
   document.getElementById('vip-modal-profit').value = parseFloat(currProfit || 10).toFixed(2);
   document.getElementById('modal-set-vip').classList.add('active');
 };
 
 document.getElementById('vip-modal-level')?.addEventListener('change', (e) => {
-  const def = VIP_TIER_DEFAULTS[parseInt(e.target.value, 10)] || VIP_TIER_DEFAULTS[1];
+  const def = getAdminVipDefaults(e.target.value);
   document.getElementById('vip-modal-tasks').value = def.tasks;
   document.getElementById('vip-modal-profit').value = def.profit.toFixed(2);
 });
@@ -590,8 +683,8 @@ async function loadVipControlSection() {
           <td>
             ${r.status === 'pending' ? `
               <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                <button class="btn-sm btn-success-sm" onclick="processVipRequest(${r.id}, 'approve')">Approve VIP ${r.requested_vip}</button>
-                <button class="btn-sm btn-danger-sm" onclick="processVipRequest(${r.id}, 'reject')">Reject</button>
+                <button class="btn-sm btn-success-sm" onclick="processVipRequest(${r.id}, 'approve', ${r.requested_vip})">Approve VIP ${r.requested_vip}</button>
+                <button class="btn-sm btn-danger-sm" onclick="processVipRequest(${r.id}, 'reject', ${r.requested_vip})">Reject</button>
               </div>
             ` : `
               <div style="font-size:11.5px; color:#94a3b8;">
@@ -625,12 +718,13 @@ document.getElementById('form-vip-config')?.addEventListener('submit', async (e)
     alert(data.message);
     loadVipControlSection();
   } else {
-    alert(data.message || 'Failed to save VIP 2 rules.');
+    alert(data.message || 'Failed to save VIP rules.');
   }
 });
 
-window.processVipRequest = async function(id, action) {
-  const notes = prompt(`Enter admin notes for ${action}:`, action === 'approve' ? 'Criteria verified, upgraded to VIP 2' : 'Qualification criteria not met');
+window.processVipRequest = async function(id, action, reqVip) {
+  const targetVip = reqVip || 2;
+  const notes = prompt(`Enter admin notes for ${action}:`, action === 'approve' ? `Criteria verified, upgraded to VIP ${targetVip}` : 'Qualification criteria not met');
   if (notes === null) return;
   const data = await adminApi(`/vip-requests/${id}/process`, {
     method: 'POST',
