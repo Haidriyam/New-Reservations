@@ -15,6 +15,12 @@ const adminState = {
   usersSearchQuery: ''
 };
 
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
 // API Fetch with Admin Auth
 async function adminApi(endpoint, options = {}) {
   const headers = options.headers || {};
@@ -31,7 +37,12 @@ async function adminApi(endpoint, options = {}) {
       ...options,
       headers
     });
-    const data = await res.json();
+    let data;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = { success: false, message: 'Unexpected server response.' };
+    }
     if (res.status === 401 && endpoint !== '/login') {
       adminState.token = '';
       adminState.admin = null;
@@ -264,11 +275,14 @@ function renderUsersTable() {
 
   tbody.innerHTML = filtered.map(u => {
     const agentLabel = u.assigned_admin_username || u.created_by_admin || (u.invited_by || 'Direct');
+    const safeUserAttr = escapeHtml(JSON.stringify(u.username || ''));
+    const safePartnerAttr = escapeHtml(JSON.stringify(u.bound_partner_username || ''));
+    const safeAgentAttr = escapeHtml(JSON.stringify(agentLabel));
     return `
       <tr>
         <td>#${u.id}</td>
         <td>
-          <strong style="color:#fff;">${u.username}</strong>
+          <strong style="color:#fff;">${escapeHtml(u.username)}</strong>
           <div style="font-size:11px; color:#94a3b8;">VIP ${u.vip_level}</div>
         </td>
         <td>
@@ -280,7 +294,7 @@ function renderUsersTable() {
         <td>
           <strong>${u.completed_tasks} / ${u.max_daily_tasks}</strong>
           <div style="font-size:11px; color:#38bdf8;">Max Profit: ${parseFloat(u.max_profit || 10).toFixed(2)}</div>
-          <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:11px;" onclick="openAdjustTasksModal(${u.id}, '${u.username}', ${u.completed_tasks}, ${u.max_daily_tasks}, ${u.max_profit || 10.00}, ${u.tasks_allowed})">✏️ Tasks/Profit</button>
+          <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:11px;" onclick="openAdjustTasksModal(${u.id}, ${safeUserAttr}, ${u.completed_tasks}, ${u.max_daily_tasks}, ${u.max_profit || 10.00}, ${u.tasks_allowed})">✏️ Tasks/Profit</button>
         </td>
         <td>
           <span class="badge-status ${u.tasks_allowed != 0 ? 'badge-active' : 'badge-suspended'}" style="font-size:11px;">
@@ -292,33 +306,33 @@ function renderUsersTable() {
         </td>
         <td>
           ${u.bound_partner_username ? `
-            <div style="font-weight:700; color:#10b981; font-size:13px;">🔗 ${u.bound_partner_username}</div>
-            <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="promptBindPartner(${u.id}, '${u.username}', '${u.bound_partner_username}')">Change</button>
+            <div style="font-weight:700; color:#10b981; font-size:13px;">🔗 ${escapeHtml(u.bound_partner_username)}</div>
+            <button class="btn-sm btn-secondary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="promptBindPartner(${u.id}, ${safeUserAttr}, ${safePartnerAttr})">Change</button>
           ` : `
             <span style="color:#64748b; font-size:12px;">None</span>
-            <button class="btn-sm btn-primary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px; display:block;" onclick="promptBindPartner(${u.id}, '${u.username}', '')">+ Bind</button>
+            <button class="btn-sm btn-primary-sm" style="margin-top:4px; font-size:10px; padding:2px 6px; display:block;" onclick="promptBindPartner(${u.id}, ${safeUserAttr}, '')">+ Bind</button>
           `}
           ${parseFloat(u.team_commission_unclaimed || 0) > 0 ? `<div style="font-size:10px; color:#f59e0b; font-weight:700; margin-top:3px;">Unclaimed: ${parseFloat(u.team_commission_unclaimed).toFixed(2)}</div>` : ''}
         </td>
-        <td><code style="color:#ea580c; font-weight:700;">${u.invite_code}</code></td>
+        <td><code style="color:#ea580c; font-weight:700;">${escapeHtml(u.invite_code)}</code></td>
         <td>
-          <div style="font-weight:600; color:#cbd5e1; font-size:12px;">${agentLabel}</div>
-          ${isSuper ? `<button class="btn-sm btn-secondary-sm" style="margin-top:3px; font-size:10px; padding:2px 6px;" onclick="openAssignAgentModal(${u.id}, '${u.username}', '${agentLabel}')">Assign</button>` : ''}
+          <div style="font-weight:600; color:#cbd5e1; font-size:12px;">${escapeHtml(agentLabel)}</div>
+          ${isSuper ? `<button class="btn-sm btn-secondary-sm" style="margin-top:3px; font-size:10px; padding:2px 6px;" onclick="openAssignAgentModal(${u.id}, ${safeUserAttr}, ${safeAgentAttr})">Assign</button>` : ''}
         </td>
         <td>
-          <span class="badge-status ${u.status === 'active' ? 'badge-active' : 'badge-suspended'}">${u.status}</span>
+          <span class="badge-status ${u.status === 'active' ? 'badge-active' : 'badge-suspended'}">${escapeHtml(u.status)}</span>
         </td>
         <td>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button class="btn-sm btn-info-sm" style="background:#0284c7; color:#fff;" onclick="viewUserTasks(${u.id}, '${u.username}')">📋 Tasks</button>
-            <button class="btn-sm" style="background:#ca8a04; color:#fff;" onclick="openSetVipModal(${u.id}, '${u.username}', ${u.vip_level || 1}, ${u.max_daily_tasks || 60}, ${u.max_profit || 10})">👑 VIP</button>
-            <button class="btn-sm btn-primary-sm" onclick="openAdjustBalModal(${u.id}, '${u.username}', ${u.balance})">± Bal</button>
-            <button class="btn-sm btn-success-sm" style="background:#10b981; color:#fff;" onclick="openCreditCommModal(${u.id}, '${u.username}')">+ Comm</button>
+            <button class="btn-sm btn-info-sm" style="background:#0284c7; color:#fff;" onclick="viewUserTasks(${u.id}, ${safeUserAttr})">📋 Tasks</button>
+            <button class="btn-sm" style="background:#ca8a04; color:#fff;" onclick="openSetVipModal(${u.id}, ${safeUserAttr}, ${u.vip_level || 1}, ${u.max_daily_tasks || 60}, ${u.max_profit || 10})">👑 VIP</button>
+            <button class="btn-sm btn-primary-sm" onclick="openAdjustBalModal(${u.id}, ${safeUserAttr}, ${u.balance})">± Bal</button>
+            <button class="btn-sm btn-success-sm" style="background:#10b981; color:#fff;" onclick="openCreditCommModal(${u.id}, ${safeUserAttr})">+ Comm</button>
             <button class="btn-sm btn-warning-sm" style="background:#f59e0b; color:#fff;" onclick="prepareLuckyOrderForUser(${u.id})">✨ Lucky</button>
             <button class="btn-sm ${u.status === 'active' ? 'btn-secondary-sm' : 'btn-success-sm'}" onclick="toggleUserStatus(${u.id})">
               ${u.status === 'active' ? 'Freeze' : 'Unfreeze'}
             </button>
-            ${isSuper ? `<button class="btn-sm btn-danger-sm" onclick="deleteUser(${u.id}, '${u.username}')">Delete</button>` : ''}
+            ${isSuper ? `<button class="btn-sm btn-danger-sm" onclick="deleteUser(${u.id}, ${safeUserAttr})">Delete</button>` : ''}
           </div>
         </td>
       </tr>
@@ -925,19 +939,19 @@ async function loadRechargesTable() {
       <tr>
         <td>#${r.id}</td>
         <td>
-          <strong style="color:#fff;">${r.username}</strong>
+          <strong style="color:#fff;">${escapeHtml(r.username)}</strong>
           <div style="font-size:11px; color:#94a3b8;">Current: ${parseFloat(r.user_balance).toFixed(2)} USDT</div>
         </td>
         <td><strong style="color:#10b981; font-size:14px;">+${parseFloat(r.amount).toFixed(2)} USDT</strong></td>
         <td>
-          <code style="font-size:11px; color:#ea580c;">${r.txid || 'Direct transfer'}</code>
+          <code style="font-size:11px; color:#ea580c;">${escapeHtml(r.txid || 'Direct transfer')}</code>
         </td>
         <td>
-          ${r.proof_image ? `<a href="${r.proof_image}" target="_blank" style="color:#38bdf8; font-weight:600;">View Receipt ↗</a>` : '<span style="color:#64748b;">None</span>'}
+          ${r.proof_image ? `<a href="${escapeHtml(r.proof_image)}" target="_blank" rel="noopener" style="color:#38bdf8; font-weight:600;">View Receipt ↗</a>` : '<span style="color:#64748b;">None</span>'}
         </td>
-        <td style="font-size:12px; color:#94a3b8;">${r.created_at.slice(0, 16)}</td>
+        <td style="font-size:12px; color:#94a3b8;">${escapeHtml((r.created_at || '').slice(0, 16))}</td>
         <td>
-          <span class="badge-status badge-${r.status}">${r.status}</span>
+          <span class="badge-status badge-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
         </td>
         <td>
           ${r.status === 'pending' ? `
@@ -946,8 +960,8 @@ async function loadRechargesTable() {
               <button class="btn-sm btn-danger-sm" onclick="processRecharge(${r.id}, 'reject')">Reject</button>
             </div>
           ` : `<div style="font-size:11.5px; color:#94a3b8;">
-            <div>${r.processed_at ? r.processed_at.slice(0, 16) : 'Processed'}</div>
-            ${r.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${r.admin_notes}</div>` : ''}
+            <div>${r.processed_at ? escapeHtml(r.processed_at.slice(0, 16)) : 'Processed'}</div>
+            ${r.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${escapeHtml(r.admin_notes)}</div>` : ''}
           </div>`}
         </td>
       </tr>
@@ -957,6 +971,7 @@ async function loadRechargesTable() {
 
 window.processRecharge = async function(id, action) {
   const notes = prompt(`Enter notes for ${action}:`, action === 'approve' ? 'Confirmed on Tronscan' : 'Invalid receipt');
+  if (notes === null) return;
   const data = await adminApi(`/recharges/${id}/process`, {
     method: 'POST',
     body: JSON.stringify({ action, notes })
@@ -986,11 +1001,11 @@ async function loadWithdrawalsTable() {
     tbody.innerHTML = data.withdrawals.map(w => `
       <tr>
         <td>#${w.id}</td>
-        <td><strong style="color:#fff;">${w.username}</strong></td>
+        <td><strong style="color:#fff;">${escapeHtml(w.username)}</strong></td>
         <td><strong style="color:#ef4444; font-size:14px;">-${parseFloat(w.amount).toFixed(2)} USDT</strong></td>
-        <td><code style="font-size:11px; color:#38bdf8;">${w.trc20_address}</code></td>
-        <td style="font-size:12px; color:#94a3b8;">${w.created_at.slice(0, 16)}</td>
-        <td><span class="badge-status badge-${w.status}">${w.status}</span></td>
+        <td><code style="font-size:11px; color:#38bdf8;">${escapeHtml(w.trc20_address)}</code></td>
+        <td style="font-size:12px; color:#94a3b8;">${escapeHtml((w.created_at || '').slice(0, 16))}</td>
+        <td><span class="badge-status badge-${escapeHtml(w.status)}">${escapeHtml(w.status)}</span></td>
         <td>
           ${w.status === 'pending' ? `
             <div style="display:flex; gap:6px;">
@@ -998,8 +1013,8 @@ async function loadWithdrawalsTable() {
               <button class="btn-sm btn-danger-sm" onclick="processWithdrawal(${w.id}, 'reject')">Reject & Refund</button>
             </div>
           ` : `<div style="font-size:11.5px; color:#94a3b8;">
-            <div>${w.processed_at ? w.processed_at.slice(0, 16) : 'Processed'}</div>
-            ${w.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${w.admin_notes}</div>` : ''}
+            <div>${w.processed_at ? escapeHtml(w.processed_at.slice(0, 16)) : 'Processed'}</div>
+            ${w.admin_notes ? `<div style="color:#cbd5e1; margin-top:2px;">${escapeHtml(w.admin_notes)}</div>` : ''}
           </div>`}
         </td>
       </tr>
@@ -1009,6 +1024,7 @@ async function loadWithdrawalsTable() {
 
 window.processWithdrawal = async function(id, action) {
   const notes = prompt(`Enter notes for ${action}:`, action === 'approve' ? 'Transfer sent' : 'Rejected');
+  if (notes === null) return;
   const data = await adminApi(`/withdrawals/${id}/process`, {
     method: 'POST',
     body: JSON.stringify({ action, notes })
@@ -1032,10 +1048,10 @@ async function loadProductsTable() {
   if (data.success) {
     tbody.innerHTML = data.products.map(p => `
       <tr>
-        <td><img src="${p.image_url}" style="width:48px; height:40px; object-fit:cover; border-radius:4px; background:#334155;"></td>
+        <td><img src="${escapeHtml(p.image_url)}" style="width:48px; height:40px; object-fit:cover; border-radius:4px; background:#334155;"></td>
         <td>
-          <strong style="color:#fff;">${p.name}</strong>
-          <div style="font-size:11px; color:#38bdf8; margin-top:2px;">${p.category || 'Tech & Electronics'}</div>
+          <strong style="color:#fff;">${escapeHtml(p.name)}</strong>
+          <div style="font-size:11px; color:#38bdf8; margin-top:2px;">${escapeHtml(p.category || 'Tech & Electronics')}</div>
         </td>
         <td><strong style="color:#ea580c;">${parseFloat(p.price).toFixed(2)} USDT</strong></td>
         <td>${(parseFloat(p.commission_rate) * 100).toFixed(1)}%</td>

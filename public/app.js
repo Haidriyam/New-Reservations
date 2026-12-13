@@ -116,6 +116,31 @@ function escapeHtml(str) {
   }[ch]));
 }
 
+async function safeCopyText(text) {
+  const val = String(text || '');
+  if (!val) return false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(val);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Helper: API Fetch with Auth
 async function api(endpoint, options = {}) {
   const headers = options.headers || {};
@@ -131,7 +156,12 @@ async function api(endpoint, options = {}) {
       ...options,
       headers
     });
-    const data = await res.json();
+    let data;
+    try {
+      data = await res.json();
+    } catch (_) {
+      data = { success: false, message: t('err_network') };
+    }
     if (res.status === 401) {
       logoutUser();
     }
@@ -842,7 +872,10 @@ document.getElementById('menu-btn-bind-partner')?.addEventListener('click', () =
 });
 
 el.btnReceiveCommission.addEventListener('click', async () => {
+  if (el.btnReceiveCommission.disabled) return;
+  el.btnReceiveCommission.disabled = true;
   const data = await api('/team/claim-commission', { method: 'POST' });
+  el.btnReceiveCommission.disabled = false;
   if (data.success) {
     showSuccessToast(() => {
       el.teamBalanceVal.textContent = `$${parseFloat(data.new_balance).toFixed(2)}`;
@@ -853,10 +886,10 @@ el.btnReceiveCommission.addEventListener('click', async () => {
   }
 });
 
-el.btnCopyInvite.addEventListener('click', () => {
+el.btnCopyInvite.addEventListener('click', async () => {
   const code = el.myInviteCodeDisplay.textContent;
   if (code && code !== '-') {
-    navigator.clipboard.writeText(code);
+    await safeCopyText(code);
     alert(t('msg_invite_copied', { code }));
   }
 });
@@ -936,9 +969,9 @@ window.setRechargeAmount = function(val) {
   el.depositAmountInput.value = val;
 };
 
-el.btnCopyAddress.addEventListener('click', () => {
+el.btnCopyAddress.addEventListener('click', async () => {
   const addr = el.rechargeAddressText.textContent.trim();
-  navigator.clipboard.writeText(addr);
+  await safeCopyText(addr);
   el.btnCopyAddress.textContent = t('copied');
   setTimeout(() => {
     el.btnCopyAddress.textContent = t('copy');
@@ -946,6 +979,7 @@ el.btnCopyAddress.addEventListener('click', () => {
 });
 
 el.btnIRecharged.addEventListener('click', async () => {
+  if (el.btnIRecharged.disabled) return;
   const amount = el.depositAmountInput.value;
   const txid = el.depositTxidInput.value;
   const file = el.depositProofFile.files[0];
@@ -963,12 +997,12 @@ el.btnIRecharged.addEventListener('click', async () => {
   formData.append('txid', txid);
   if (file) formData.append('proof', file);
 
-  const res = await fetch(`${API_BASE}/recharge/submit`, {
+  el.btnIRecharged.disabled = true;
+  const data = await api('/recharge/submit', {
     method: 'POST',
-    headers: { 'Authorization': `Bearer ${state.token}` },
     body: formData
   });
-  const data = await res.json();
+  el.btnIRecharged.disabled = false;
 
   if (data.success) {
     showSuccessToast(() => {
@@ -1186,6 +1220,7 @@ async function loadWithdrawalView() {
 }
 
 el.btnSubmitWithdraw.addEventListener('click', async () => {
+  if (el.btnSubmitWithdraw.disabled) return;
   if (state.user && state.user.completed_tasks < state.user.max_daily_tasks) {
     alert(t('err_withdraw_tasks', { done: state.user.completed_tasks, max: state.user.max_daily_tasks }));
     return;
@@ -1207,6 +1242,7 @@ el.btnSubmitWithdraw.addEventListener('click', async () => {
     return;
   }
 
+  el.btnSubmitWithdraw.disabled = true;
   const data = await api('/withdraw/submit', {
     method: 'POST',
     body: JSON.stringify({
@@ -1215,6 +1251,7 @@ el.btnSubmitWithdraw.addEventListener('click', async () => {
       withdrawal_pin: pin
     })
   });
+  el.btnSubmitWithdraw.disabled = false;
 
   if (data.success) {
     showSuccessToast(() => {
