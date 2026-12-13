@@ -5,6 +5,9 @@
 // ====================================================================
 
 header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: SAMEORIGIN');
+header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization');
@@ -17,10 +20,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 // --------------------------------------------------------------------
 // 1. DATABASE CONNECTION & INITIALIZATION
 // --------------------------------------------------------------------
-$dbPath = __DIR__ . '/platform.db';
+$dbPath = getenv('DB_PATH') ?: (__DIR__ . '/platform.db');
 $db = new PDO('sqlite:' . $dbPath);
 $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$db->exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
 
 // Initialize Tables
 $db->exec("
@@ -184,6 +188,11 @@ try {
     $db->exec("ALTER TABLE users ADD COLUMN created_by_admin TEXT DEFAULT NULL;");
 } catch (Exception $e) {}
 
+// Migration: Ensure orders & recharges extra columns exist
+try { $db->exec("ALTER TABLE orders ADD COLUMN difference_amount REAL DEFAULT 0;"); } catch (Exception $e) {}
+try { $db->exec("ALTER TABLE orders ADD COLUMN completed_at TEXT;"); } catch (Exception $e) {}
+try { $db->exec("ALTER TABLE recharges ADD COLUMN payment_method TEXT DEFAULT 'TRC20-USDT';"); } catch (Exception $e) {}
+
 // Migration: Ensure lucky_order_triggers has trigger_type, target_task_number, minus_amount
 try {
     $db->exec("ALTER TABLE lucky_order_triggers ADD COLUMN trigger_type TEXT DEFAULT 'next';");
@@ -193,6 +202,9 @@ try {
 } catch (Exception $e) {}
 try {
     $db->exec("ALTER TABLE lucky_order_triggers ADD COLUMN minus_amount REAL DEFAULT 0;");
+} catch (Exception $e) {}
+try {
+    $db->exec("ALTER TABLE lucky_order_triggers ADD COLUMN product_image TEXT DEFAULT '';");
 } catch (Exception $e) {}
 
 // Seed Defaults Settings
@@ -380,12 +392,28 @@ function verifyToken($token, $secret) {
 }
 
 function getBearerToken() {
-    $headers = apache_request_headers();
-    $auth = $headers['Authorization'] ?? $headers['authorization'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    $headers = function_exists('apache_request_headers') ? apache_request_headers() : [];
+    $auth = $headers['Authorization']
+        ?? $headers['authorization']
+        ?? $_SERVER['HTTP_AUTHORIZATION']
+        ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION']
+        ?? '';
     if (preg_match('/Bearer\s+(.*)$/i', $auth, $matches)) {
         return trim($matches[1]);
     }
     return '';
+}
+
+function runTransaction($db, $fn) {
+    $db->exec('BEGIN IMMEDIATE');
+    try {
+        $res = $fn();
+        $db->exec('COMMIT');
+        return $res;
+    } catch (Exception $e) {
+        try { $db->exec('ROLLBACK'); } catch (Exception $ignored) {}
+        throw $e;
+    }
 }
 
 function requireUserAuth($db, $secret) {
@@ -433,7 +461,7 @@ function requireAdminAuth($db, $secret, $allowedRoles = []) {
 
 function getAdminUserFilterSql($admin, $tableAlias = 'u') {
     if (!$admin) return "1=0";
-    if ($admin['role'] === 'superadmin') {
+    if ($admin['role'] === 'superadmin' || $admin['role'] === 'finance') {
         return "1=1";
     }
     $adminUser = strtolower($admin['username']);
@@ -447,7 +475,7 @@ function getAdminUserFilterSql($admin, $tableAlias = 'u') {
 
 function canAdminAccessUser($admin, $user) {
     if (!$admin || !$user) return false;
-    if ($admin['role'] === 'superadmin') return true;
+    if ($admin['role'] === 'superadmin' || $admin['role'] === 'finance') return true;
     $adminUser = strtolower($admin['username']);
     $adminId = intval($admin['id']);
 
@@ -474,23 +502,64 @@ function getSettingVal($db, $key, $default = '') {
 }
 
 function getVipTierConfig($db, $level) {
-    $lvl = max(1, min(5, intval($level)));
-    $map = [
-        1 => ['level' => 1, 'name' => 'VIP 1', 'daily_tasks' => intval(getSettingVal($db, 'default_daily_tasks', '60')), 'commission_rate' => floatval(getSettingVal($db, 'default_commission_rate', '0.006')), 'max_profit' => floatval(getSettingVal($db, 'default_max_profit', '10.00'))],
-        2 => ['level' => 2, 'name' => 'VIP 2', 'daily_tasks' => intval(getSettingVal($db, 'vip2_daily_tasks', '70')), 'commission_rate' => floatval(getSettingVal($db, 'vip2_commission_rate', '0.008')), 'max_profit' => floatval(getSettingVal($db, 'vip2_max_profit', '20.00'))],
-        3 => ['level' => 3, 'name' => 'VIP 3', 'daily_tasks' => 80, 'commission_rate' => 0.010, 'max_profit' => 35.00],
-        4 => ['level' => 4, 'name' => 'VIP 4', 'daily_tasks' => 90, 'commission_rate' => 0.012, 'max_profit' => 60.00],
-        5 => ['level' => 5, 'name' => 'VIP 5', 'daily_tasks' => 100, 'commission_rate' => 0.015, 'max_profit' => 100.00],
+    $lvl = max(1, intval($level ?: 1));
+    if ($lvl === 1) {
+        return ['level' => 1, 'name' => 'VIP 1', 'daily_tasks' => intval(getSettingVal($db, 'default_daily_tasks', '60')), 'commission_rate' => floatval(getSettingVal($db, 'default_commission_rate', '0.006')), 'max_profit' => floatval(getSettingVal($db, 'default_max_profit', '10.00'))];
+    }
+    if ($lvl === 2) {
+        return ['level' => 2, 'name' => 'VIP 2', 'daily_tasks' => intval(getSettingVal($db, 'vip2_daily_tasks', '70')), 'commission_rate' => floatval(getSettingVal($db, 'vip2_commission_rate', '0.008')), 'max_profit' => floatval(getSettingVal($db, 'vip2_max_profit', '20.00'))];
+    }
+    if ($lvl === 3) {
+        return ['level' => 3, 'name' => 'VIP 3', 'daily_tasks' => intval(getSettingVal($db, 'vip3_daily_tasks', '80')), 'commission_rate' => floatval(getSettingVal($db, 'vip3_commission_rate', '0.010')), 'max_profit' => floatval(getSettingVal($db, 'vip3_max_profit', '35.00'))];
+    }
+    if ($lvl === 4) {
+        return ['level' => 4, 'name' => 'VIP 4', 'daily_tasks' => intval(getSettingVal($db, 'vip4_daily_tasks', '90')), 'commission_rate' => floatval(getSettingVal($db, 'vip4_commission_rate', '0.012')), 'max_profit' => floatval(getSettingVal($db, 'vip4_max_profit', '60.00'))];
+    }
+    if ($lvl === 5) {
+        return ['level' => 5, 'name' => 'VIP 5', 'daily_tasks' => intval(getSettingVal($db, 'vip5_daily_tasks', '100')), 'commission_rate' => floatval(getSettingVal($db, 'vip5_commission_rate', '0.015')), 'max_profit' => floatval(getSettingVal($db, 'vip5_max_profit', '100.00'))];
+    }
+    $extra = $lvl - 5;
+    return [
+        'level' => $lvl,
+        'name' => "VIP {$lvl}",
+        'daily_tasks' => intval(getSettingVal($db, "vip{$lvl}_daily_tasks", strval(100 + $extra * 10))),
+        'commission_rate' => floatval(getSettingVal($db, "vip{$lvl}_commission_rate", strval(round(0.015 + $extra * 0.003, 4)))),
+        'max_profit' => floatval(getSettingVal($db, "vip{$lvl}_max_profit", strval(round(100 + $extra * 50, 2))))
     ];
-    return $map[$lvl];
 }
 
-function evaluateVip2Eligibility($db, $user) {
-    $minBal = floatval(getSettingVal($db, 'vip2_min_balance', '500'));
-    $minOrders = intval(getSettingVal($db, 'vip2_min_orders', '60'));
-    $minRefs = intval(getSettingVal($db, 'vip2_min_referrals', '2'));
+function getVipUpgradeCriteria($db, $targetVip = 2) {
+    $lvl = max(2, intval($targetVip ?: 2));
     $requireApproval = getSettingVal($db, 'vip2_require_approval', '1') !== '0';
+    if ($lvl === 2) {
+        return [
+            'min_balance' => floatval(getSettingVal($db, 'vip2_min_balance', '500')),
+            'min_orders' => intval(getSettingVal($db, 'vip2_min_orders', '60')),
+            'min_referrals' => intval(getSettingVal($db, 'vip2_min_referrals', '2')),
+            'require_approval' => $requireApproval
+        ];
+    }
+    $defaultsByTier = [
+        3 => ['bal' => 1500, 'ord' => 140, 'ref' => 5],
+        4 => ['bal' => 3000, 'ord' => 230, 'ref' => 10],
+        5 => ['bal' => 5000, 'ord' => 330, 'ref' => 15]
+    ];
+    $extra = max(0, $lvl - 5);
+    $def = $defaultsByTier[$lvl] ?? [
+        'bal' => 5000 + $extra * 3000,
+        'ord' => 330 + $extra * 100,
+        'ref' => 15 + $extra * 5
+    ];
+    return [
+        'min_balance' => floatval(getSettingVal($db, "vip{$lvl}_min_balance", strval($def['bal']))),
+        'min_orders' => intval(getSettingVal($db, "vip{$lvl}_min_orders", strval($def['ord']))),
+        'min_referrals' => intval(getSettingVal($db, "vip{$lvl}_min_referrals", strval($def['ref']))),
+        'require_approval' => $requireApproval
+    ];
+}
 
+function evaluateVipEligibility($db, $user, $targetVip = 2) {
+    $criteria = getVipUpgradeCriteria($db, $targetVip);
     $uid = intval($user['id']);
     $stmtOrd = $db->prepare("SELECT COUNT(*) FROM orders WHERE user_id = ? AND status = 'completed'");
     $stmtOrd->execute([$uid]);
@@ -501,18 +570,13 @@ function evaluateVip2Eligibility($db, $user) {
     $referrals = intval($stmtRef->fetchColumn());
 
     $balance = floatval($user['balance'] ?? 0);
-    $balMet = $balance >= $minBal;
-    $ordersMet = $completedOrders >= $minOrders;
-    $refsMet = $referrals >= $minRefs;
-    $eligible = ($balMet && $ordersMet && $refsMet);
+    $balMet = $balance >= $criteria['min_balance'];
+    $ordersMet = $completedOrders >= $criteria['min_orders'];
+    $refsMet = $referrals >= $criteria['min_referrals'];
 
     return [
-        'criteria' => [
-            'min_balance' => $minBal,
-            'min_orders' => $minOrders,
-            'min_referrals' => $minRefs,
-            'require_approval' => $requireApproval
-        ],
+        'target_vip' => $targetVip,
+        'criteria' => $criteria,
         'progress' => [
             'balance' => round($balance, 2),
             'completed_orders' => $completedOrders,
@@ -521,7 +585,7 @@ function evaluateVip2Eligibility($db, $user) {
             'orders_met' => $ordersMet,
             'referrals_met' => $refsMet
         ],
-        'eligible' => $eligible
+        'eligible' => ($balMet && $ordersMet && $refsMet)
     ];
 }
 
@@ -546,6 +610,13 @@ $method = $_SERVER['REQUEST_METHOD'];
 
 // Route Matching Dispatcher
 try {
+    // ----------------- HEALTH CHECK -----------------
+    if ($method === 'GET' && $route === '/health') {
+        $db->query("SELECT 1")->fetchColumn();
+        echo json_encode(['success' => true, 'status' => 'ok', 'timestamp' => gmdate('c')]);
+        exit;
+    }
+
     // ----------------- SYSTEM PUBLIC CONFIG -----------------
     if ($method === 'GET' && $route === '/system/public-config') {
         $stmt = $db->query("SELECT key, value FROM system_settings");
@@ -561,6 +632,8 @@ try {
             'max_deposit' => floatval($settings['max_deposit'] ?? 100000),
             'min_withdraw' => floatval($settings['min_withdraw'] ?? 30),
             'max_withdraw' => floatval($settings['max_withdraw'] ?? 50000),
+            'default_commission_rate' => floatval($settings['default_commission_rate'] ?? 0.006),
+            'default_daily_tasks' => intval($settings['default_daily_tasks'] ?? 60),
             'customer_service_url' => $settings['customer_service_url'] ?? 'https://t.me/review_robot_support'
         ]);
         exit;
@@ -625,9 +698,9 @@ try {
         $inviteCodeInput = strtoupper(trim($body['invite_code'] ?? ''));
         $pin = trim($body['withdrawal_pin'] ?? '');
 
-        if (strlen($username) < 3 || strlen($password) < 6) {
+        if (strlen($username) < 3 || strlen($username) > 20 || strlen($password) < 6) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Username min 3 chars, password min 6 chars.']);
+            echo json_encode(['success' => false, 'message' => 'Username must be 3-20 chars and password min 6 chars.']);
             exit;
         }
 
@@ -643,81 +716,87 @@ try {
             exit;
         }
 
-        // Check if username taken
-        $stmt = $db->prepare("SELECT id FROM users WHERE username = ?");
-        $stmt->execute([$username]);
-        if ($stmt->fetch()) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Username already registered.']);
+        $now = date('Y-m-d H:i:s');
+        $hash = password_hash($password, PASSWORD_BCRYPT);
+
+        $regRes = runTransaction($db, function() use ($db, $username, $hash, $pin, $inviteCodeInput, $now) {
+            $stmt = $db->prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(?)");
+            $stmt->execute([$username]);
+            if ($stmt->fetch()) {
+                return ['error' => 400, 'message' => 'Username already registered.'];
+            }
+
+            $inviter = null;
+            $bonusBalance = 200.00;
+            $vipLevel = 1;
+            $adminCodeId = null;
+            $assignedAdminId = null;
+            $assignedAdminName = null;
+
+            $stmtAdminCode = $db->prepare("SELECT * FROM admin_invite_codes WHERE code = ? AND status = 'active'");
+            $stmtAdminCode->execute([$inviteCodeInput]);
+            $adminCode = $stmtAdminCode->fetch();
+
+            if ($adminCode) {
+                if ($adminCode['max_uses'] > 0 && $adminCode['used_count'] >= $adminCode['max_uses']) {
+                    return ['error' => 400, 'message' => 'This VIP promo code has reached its maximum usage limit.'];
+                }
+                $bonusBalance = floatval($adminCode['bonus_balance']);
+                $vipLevel = max(1, intval($adminCode['vip_level'] ?? 1));
+                $adminCodeId = $adminCode['id'];
+                $inviter = 'admin';
+                $assignedAdminName = $adminCode['created_by'] ?? 'admin';
+                $stmtAdm = $db->prepare("SELECT id FROM admins WHERE LOWER(username) = LOWER(?)");
+                $stmtAdm->execute([$assignedAdminName]);
+                $assignedAdminId = $stmtAdm->fetchColumn() ?: null;
+            } else {
+                $stmtUserCode = $db->prepare("SELECT invite_code, assigned_admin_id, assigned_admin_username FROM users WHERE invite_code = ?");
+                $stmtUserCode->execute([$inviteCodeInput]);
+                $inviterUser = $stmtUserCode->fetch();
+                if (!$inviterUser) {
+                    return ['error' => 400, 'message' => 'Invalid invitation code. Please verify code.'];
+                }
+                $inviter = $inviterUser['invite_code'];
+                $assignedAdminId = $inviterUser['assigned_admin_id'] ?? null;
+                $assignedAdminName = $inviterUser['assigned_admin_username'] ?? null;
+            }
+
+            $myCode = generateRandomCode(6);
+            $stmtCodeCheck = $db->prepare("SELECT id FROM users WHERE invite_code = ?");
+            $stmtAdmCodeCheck = $db->prepare("SELECT id FROM admin_invite_codes WHERE code = ?");
+            while (true) {
+                $stmtCodeCheck->execute([$myCode]);
+                $stmtAdmCodeCheck->execute([$myCode]);
+                if (!$stmtCodeCheck->fetch() && !$stmtAdmCodeCheck->fetch()) break;
+                $myCode = generateRandomCode(6);
+            }
+
+            $tierCfg = getVipTierConfig($db, $vipLevel);
+            $insert = $db->prepare("
+                INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, assigned_admin_id, assigned_admin_username, created_by_admin, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0.00, ?, '', ?, ?, ?, ?)
+            ");
+            $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipLevel, $assignedAdminId, $assignedAdminName, $assignedAdminName, $now]);
+            $newUserId = $db->lastInsertId();
+
+            if ($adminCodeId) {
+                $newUses = intval($adminCode['used_count']) + 1;
+                $newCodeStatus = ($adminCode['max_uses'] > 0 && $newUses >= intval($adminCode['max_uses'])) ? 'exhausted' : 'active';
+                $db->prepare("UPDATE admin_invite_codes SET used_count = ?, status = ? WHERE id = ?")->execute([$newUses, $newCodeStatus, $adminCodeId]);
+            }
+
+            $stmtNew = $db->prepare("SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, bound_partner_id, bound_partner_username, trc20_address, status, created_at FROM users WHERE id = ?");
+            $stmtNew->execute([$newUserId]);
+            return ['user' => $stmtNew->fetch()];
+        });
+
+        if (isset($regRes['error'])) {
+            http_response_code($regRes['error']);
+            echo json_encode(['success' => false, 'message' => $regRes['message']]);
             exit;
         }
 
-        // Validate invite code: either admin promo token OR existing user referral code
-        $inviter = null;
-        $bonusBalance = 0.00;
-        $vipLevel = 1;
-        $adminCodeId = null;
-        $assignedAdminId = null;
-        $assignedAdminName = null;
-
-        $stmtAdminCode = $db->prepare("SELECT * FROM admin_invite_codes WHERE code = ? AND status = 'active'");
-        $stmtAdminCode->execute([$inviteCodeInput]);
-        $adminCode = $stmtAdminCode->fetch();
-
-        if ($adminCode) {
-            if ($adminCode['max_uses'] > 0 && $adminCode['used_count'] >= $adminCode['max_uses']) {
-                http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'This VIP promo code has reached its maximum usage limit.']);
-                exit;
-            }
-            $bonusBalance = floatval($adminCode['bonus_balance']);
-            $vipLevel = intval($adminCode['vip_level']);
-            $adminCodeId = $adminCode['id'];
-            $assignedAdminName = $adminCode['created_by'] ?? 'admin';
-            $stmtAdm = $db->prepare("SELECT id FROM admins WHERE LOWER(username) = LOWER(?)");
-            $stmtAdm->execute([$assignedAdminName]);
-            $assignedAdminId = $stmtAdm->fetchColumn() ?: null;
-        } else {
-            $stmtUserCode = $db->prepare("SELECT username, assigned_admin_id, assigned_admin_username FROM users WHERE invite_code = ?");
-            $stmtUserCode->execute([$inviteCodeInput]);
-            $inviterUser = $stmtUserCode->fetch();
-            if (!$inviterUser) {
-                http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'Invalid invitation code. Please verify code.']);
-                exit;
-            }
-            $inviter = $inviterUser['username'];
-            $assignedAdminId = $inviterUser['assigned_admin_id'] ?? null;
-            $assignedAdminName = $inviterUser['assigned_admin_username'] ?? null;
-        }
-
-        // Generate unique invite code for new user
-        $myCode = generateRandomCode(8);
-        $stmtCodeCheck = $db->prepare("SELECT id FROM users WHERE invite_code = ?");
-        while (true) {
-            $stmtCodeCheck->execute([$myCode]);
-            if (!$stmtCodeCheck->fetch()) break;
-            $myCode = generateRandomCode(8);
-        }
-
-        $tierCfg = getVipTierConfig($db, $vipLevel);
-        $now = date('Y-m-d H:i:s');
-        $hash = password_hash($password, PASSWORD_BCRYPT);
-        $insert = $db->prepare("
-            INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, assigned_admin_id, assigned_admin_username, created_by_admin, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0.00, ?, '', ?, ?, ?, ?)
-        ");
-        $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipLevel, $assignedAdminId, $assignedAdminName, $assignedAdminName, $now]);
-        $newUserId = $db->lastInsertId();
-
-        if ($adminCodeId) {
-            $db->prepare("UPDATE admin_invite_codes SET used_count = used_count + 1 WHERE id = ?")->execute([$adminCodeId]);
-        }
-
-        $stmtNew = $db->prepare("SELECT id, username, invite_code, balance, vip_level, created_at FROM users WHERE id = ?");
-        $stmtNew->execute([$newUserId]);
-        $newUser = $stmtNew->fetch();
-
+        $newUser = $regRes['user'];
         $token = generateToken(['id' => $newUser['id'], 'username' => $newUser['username']], $JWT_SECRET);
         echo json_encode([
             'success' => true,
@@ -747,6 +826,41 @@ try {
         }
         $db->prepare("UPDATE users SET trc20_address = ? WHERE id = ?")->execute([$addr, $user['id']]);
         echo json_encode(['success' => true, 'message' => 'TRC-20 address successfully updated!']);
+        exit;
+    }
+
+    if ($method === 'POST' && $route === '/user/change-password') {
+        $user = requireUserAuth($db, $JWT_SECRET);
+        $body = getJsonInput();
+        $oldPass = $body['old_password'] ?? '';
+        $newPass = $body['new_password'] ?? '';
+        $newPin = $body['new_pin'] ?? '';
+
+        if (!empty($newPass)) {
+            if (strlen(strval($newPass)) < 6) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'New password must be at least 6 characters.']);
+                exit;
+            }
+            if (!$oldPass || !password_verify($oldPass, $user['password_hash'])) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Incorrect current password.']);
+                exit;
+            }
+            $db->prepare("UPDATE users SET password_hash = ? WHERE id = ?")->execute([password_hash($newPass, PASSWORD_BCRYPT), $user['id']]);
+        }
+
+        if (!empty($newPin)) {
+            $pinTrim = trim(strval($newPin));
+            if (!preg_match('/^\d{6}$/', $pinTrim)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Withdrawal PIN must be exactly 6 digits.']);
+                exit;
+            }
+            $db->prepare("UPDATE users SET withdrawal_pin = ? WHERE id = ?")->execute([$pinTrim, $user['id']]);
+        }
+
+        echo json_encode(['success' => true, 'message' => 'Security credentials updated successfully!']);
         exit;
     }
 
@@ -857,8 +971,15 @@ try {
     if ($method === 'GET' && ($route === '/trade/status' || $route === '/trade/profit-breakdown')) {
         $user = requireUserAuth($db, $JWT_SECRET);
         $uid = intval($user['id']);
+        $vipLvl = max(1, intval($user['vip_level'] ?? 1));
+        $tierCfg = getVipTierConfig($db, $vipLvl);
+        $effectiveMaxProfit = (isset($user['max_profit']) && floatval($user['max_profit']) > 0) ? floatval($user['max_profit']) : $tierCfg['max_profit'];
+        $effectiveDailyTasks = (intval($user['max_daily_tasks'] ?? 0) > 0) ? intval($user['max_daily_tasks']) : $tierCfg['daily_tasks'];
 
-        // Breakdown stats from completed orders
+        $stmtPending = $db->prepare("SELECT * FROM orders WHERE user_id = ? AND status = 'unprepared' ORDER BY id DESC LIMIT 1");
+        $stmtPending->execute([$uid]);
+        $pendingOrder = $stmtPending->fetch() ?: null;
+
         $stmtStats = $db->prepare("
             SELECT 
                 COUNT(*) as total_orders,
@@ -880,13 +1001,11 @@ try {
         $luckyComm = floatval($stats['lucky_comm'] ?? 0);
         $teamComm = floatval($stats['team_comm'] ?? 0);
 
-        // If cycle_profit is set directly by admin, ensure today's benefits reflects active cycle profit
         $todayBenefits = max($cycleProfit, $totalComm);
         if ($cycleProfit > $totalComm && $totalComm == 0) {
             $matchingComm = $cycleProfit;
         }
 
-        // Fetch recent completed orders for itemized profit log
         $stmtOrders = $db->prepare("
             SELECT id, order_no, product_name, amount, commission, is_lucky_order, created_at
             FROM orders
@@ -899,29 +1018,34 @@ try {
         echo json_encode([
             'success' => true,
             'balance' => floatval($user['balance']),
+            'frozen_balance' => floatval($user['frozen_balance'] ?? 0),
             'completed_tasks' => intval($user['completed_tasks']),
-            'total_task' => intval($user['max_daily_tasks']),
-            'max_profit' => floatval($user['max_profit'] ?? 10.00),
+            'total_task' => $effectiveDailyTasks,
+            'max_profit' => $effectiveMaxProfit,
             'cycle_profit' => $cycleProfit,
-            'today_benefits' => $todayBenefits,
-            'matching_profit' => $matchingComm,
+            'today_benefits' => round($todayBenefits, 2),
+            'matching_profit' => round($matchingComm, 2),
             'matching_count' => intval($stats['matching_count'] ?? $user['completed_tasks']),
-            'lucky_profit' => $luckyComm,
+            'lucky_profit' => round($luckyComm, 2),
             'lucky_count' => intval($stats['lucky_count'] ?? 0),
-            'team_profit' => $teamComm,
-            'vip_level' => intval($user['vip_level']),
-            'vip_commission_rate' => getVipTierConfig($db, intval($user['vip_level']))['commission_rate'],
-            'recent_profits' => $recentOrders
+            'team_profit' => round($teamComm, 2),
+            'vip_level' => $vipLvl,
+            'vip_commission_rate' => $tierCfg['commission_rate'],
+            'expected_rate' => number_format($tierCfg['commission_rate'] * 100, 2) . '%',
+            'recent_profits' => $recentOrders,
+            'has_unprepared_order' => !empty($pendingOrder),
+            'unprepared_order' => $pendingOrder
         ]);
         exit;
     }
 
-    // ----------------- VIP TIER STATUS & VIP 2 UPGRADE REQUESTS -----------------
+    // ----------------- VIP TIER STATUS & MULTI-TIER UPGRADE REQUESTS (VIP 2, 3, 4, 5+) -----------------
     if ($method === 'GET' && $route === '/vip/status') {
         $user = requireUserAuth($db, $JWT_SECRET);
         $uid = intval($user['id']);
-        $currVip = intval($user['vip_level'] ?? 1);
-        $eval = evaluateVip2Eligibility($db, $user);
+        $currVip = max(1, intval($user['vip_level'] ?? 1));
+        $nextVip = $currVip + 1;
+        $eval = evaluateVipEligibility($db, $user, $nextVip);
 
         $stmtReqs = $db->prepare("SELECT id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at FROM vip_upgrade_requests WHERE user_id = ? ORDER BY id DESC LIMIT 20");
         $stmtReqs->execute([$uid]);
@@ -935,11 +1059,14 @@ try {
             }
         }
 
+        $nextTier = getVipTierConfig($db, $nextVip);
         echo json_encode([
             'success' => true,
             'current_vip' => $currVip,
+            'next_vip' => $nextVip,
             'current_tier' => getVipTierConfig($db, $currVip),
-            'vip2_tier' => getVipTierConfig($db, 2),
+            'next_tier' => $nextTier,
+            'vip2_tier' => $nextTier,
             'criteria' => $eval['criteria'],
             'progress' => $eval['progress'],
             'eligible' => $eval['eligible'],
@@ -952,23 +1079,18 @@ try {
     if ($method === 'POST' && $route === '/vip/request-upgrade') {
         $user = requireUserAuth($db, $JWT_SECRET);
         $uid = intval($user['id']);
-        $currVip = intval($user['vip_level'] ?? 1);
-
-        if ($currVip >= 2) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => "Your account is already at VIP {$currVip}."]);
-            exit;
-        }
+        $currVip = max(1, intval($user['vip_level'] ?? 1));
+        $targetVip = $currVip + 1;
 
         $stmtPend = $db->prepare("SELECT id FROM vip_upgrade_requests WHERE user_id = ? AND status = 'pending' LIMIT 1");
         $stmtPend->execute([$uid]);
         if ($stmtPend->fetch()) {
             http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'You already have a pending VIP 2 upgrade request awaiting admin review.']);
+            echo json_encode(['success' => false, 'message' => 'You already have a pending VIP upgrade request awaiting admin review.']);
             exit;
         }
 
-        $eval = evaluateVip2Eligibility($db, $user);
+        $eval = evaluateVipEligibility($db, $user, $targetVip);
         if (!$eval['eligible']) {
             $missing = [];
             $p = $eval['progress'];
@@ -980,7 +1102,7 @@ try {
             echo json_encode([
                 'success' => false,
                 'code' => 'CRITERIA_NOT_MET',
-                'message' => 'VIP 2 criteria not yet met: ' . implode('; ', $missing)
+                'message' => "VIP {$targetVip} criteria not yet met: " . implode('; ', $missing)
             ]);
             exit;
         }
@@ -990,27 +1112,27 @@ try {
         $requireApproval = $eval['criteria']['require_approval'];
 
         if (!$requireApproval) {
-            $vip2 = getVipTierConfig($db, 2);
-            $db->prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at) VALUES (?, ?, 2, ?, ?, ?, 'approved', 'Auto-approved upon meeting VIP 2 criteria', 'system', ?, ?)")
-               ->execute([$uid, $currVip, $p['balance'], $p['completed_orders'], $p['referrals'], $now, $now]);
-            $db->prepare("UPDATE users SET vip_level = 2, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
-               ->execute([$vip2['daily_tasks'], $vip2['max_profit'], $uid]);
+            $nextCfg = getVipTierConfig($db, $targetVip);
+            $db->prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, admin_notes, reviewed_by, created_at, processed_at) VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, 'system', ?, ?)")
+               ->execute([$uid, $currVip, $targetVip, $p['balance'], $p['completed_orders'], $p['referrals'], "Auto-approved upon meeting VIP {$targetVip} criteria", $now, $now]);
+            $db->prepare("UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
+               ->execute([$targetVip, $nextCfg['daily_tasks'], $nextCfg['max_profit'], $uid]);
 
             echo json_encode([
                 'success' => true,
                 'auto_approved' => true,
-                'message' => "Congratulations! Your account has been upgraded to VIP 2 ({$vip2['daily_tasks']} daily tasks, " . ($vip2['commission_rate'] * 100) . "% commission)."
+                'message' => "Congratulations! Your account has been upgraded to VIP {$targetVip} ({$nextCfg['daily_tasks']} daily tasks, " . ($nextCfg['commission_rate'] * 100) . "% commission)."
             ]);
             exit;
         }
 
-        $db->prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, created_at) VALUES (?, ?, 2, ?, ?, ?, 'pending', ?)")
-           ->execute([$uid, $currVip, $p['balance'], $p['completed_orders'], $p['referrals'], $now]);
+        $db->prepare("INSERT INTO vip_upgrade_requests (user_id, current_vip, requested_vip, user_balance, user_completed_orders, user_referrals, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)")
+           ->execute([$uid, $currVip, $targetVip, $p['balance'], $p['completed_orders'], $p['referrals'], $now]);
 
         echo json_encode([
             'success' => true,
             'auto_approved' => false,
-            'message' => 'VIP 2 upgrade request submitted! Awaiting administrator verification and approval.'
+            'message' => "VIP {$targetVip} upgrade request submitted! Awaiting administrator verification and approval."
         ]);
         exit;
     }
@@ -1018,8 +1140,10 @@ try {
     // ----------------- TRADE: START MATCHING -----------------
     if ($method === 'POST' && $route === '/trade/start-matching') {
         $user = requireUserAuth($db, $JWT_SECRET);
+        $vipLvl = max(1, intval($user['vip_level'] ?? 1));
+        $tierCfg = getVipTierConfig($db, $vipLvl);
+        $effectiveDailyTasks = (intval($user['max_daily_tasks'] ?? 0) > 0) ? intval($user['max_daily_tasks']) : $tierCfg['daily_tasks'];
 
-        // 1. Check if task matching is allowed by administrator
         if (isset($user['tasks_allowed']) && intval($user['tasks_allowed']) === 0) {
             echo json_encode([
                 'success' => false,
@@ -1029,39 +1153,39 @@ try {
             exit;
         }
 
-        // 2. Check task quota
-        if (intval($user['completed_tasks']) >= intval($user['max_daily_tasks'])) {
+        $stmtPending = $db->prepare("SELECT * FROM orders WHERE user_id = ? AND status = 'unprepared' ORDER BY id DESC LIMIT 1");
+        $stmtPending->execute([$user['id']]);
+        $pendingOrder = $stmtPending->fetch();
+        if ($pendingOrder) {
+            echo json_encode([
+                'success' => false,
+                'code' => 'UNFINISHED_ORDER',
+                'message' => 'You still have unfinished orders, whether to jump to the unprepared order page',
+                'order' => $pendingOrder
+            ]);
+            exit;
+        }
+
+        if (intval($user['completed_tasks']) >= $effectiveDailyTasks) {
+            http_response_code(400);
             echo json_encode([
                 'success' => false,
                 'code' => 'QUOTA_REACHED',
-                'message' => "Today's task quota ({$user['completed_tasks']}/{$user['max_daily_tasks']}) has been reached. You can now submit your withdrawal!"
+                'message' => "Today's task quota ({$user['completed_tasks']}/{$effectiveDailyTasks}) has been reached. You can now submit your withdrawal!"
             ]);
             exit;
         }
 
-        // 3. Check balance - if negative or zero, require recharge
-        if (floatval($user['balance']) <= 0) {
-            echo json_encode([
-                'success' => false,
-                'code' => 'INSUFFICIENT_BALANCE',
-                'message' => 'Your balance is ' . number_format(floatval($user['balance']), 2) . ' USDT. Please recharge to continue task matching.'
-            ]);
-            exit;
-        }
-
-        // 4. Check if lucky order / scheduled minus trigger exists for current task number or next
         $currentTaskNum = intval($user['completed_tasks']) + 1;
         $stmtLucky = $db->prepare("
             SELECT * FROM lucky_order_triggers 
             WHERE user_id = ? AND is_active = 1 
-              AND (
-                  (trigger_type = 'task_number' AND target_task_number = ?)
-                  OR (trigger_type = 'next' OR trigger_type IS NULL)
-              )
+              AND (trigger_type = 'next' OR trigger_type IS NULL OR (trigger_type = 'task_number' AND target_task_number <= ?))
             ORDER BY id ASC LIMIT 1
         ");
         $stmtLucky->execute([$user['id'], $currentTaskNum]);
         $trigger = $stmtLucky->fetch();
+        $nowFormatted = date('Y-m-d H:i:s');
 
         if ($trigger) {
             $userBal = floatval($user['balance']);
@@ -1070,25 +1194,41 @@ try {
             if ($minusAmt > 0 && $orderAmt <= 0) {
                 $orderAmt = max(10.0, round($userBal + $minusAmt, 2));
             }
-            $diff = round($orderAmt - $userBal, 2);
+            $expectedRet = floatval($trigger['expected_return']);
+            $diff = max(0, round($orderAmt - $userBal, 2));
 
             if ($diff > 0) {
+                $db->prepare("UPDATE lucky_order_triggers SET is_active = 0 WHERE id = ?")->execute([$trigger['id']]);
+                $orderNo = 'LK' . date('YmdHis') . random_int(100, 999);
+                $prodImg = !empty($trigger['product_image']) ? $trigger['product_image'] : 'https://images.unsplash.com/photo-1558002038-1055907df827?w=300&auto=format&fit=crop&q=80';
+                $prodTitle = $trigger['product_name'] ?: 'VIP Combination Smart Order Bundle';
+                $db->prepare("
+                    INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at)
+                    VALUES (?, ?, 0, ?, ?, ?, ?, 'unprepared', 1, ?, ?)
+                ")->execute([$orderNo, $user['id'], $prodTitle, $prodImg, $orderAmt, $expectedRet, $diff, $nowFormatted]);
+
+                $stmtCreated = $db->prepare("SELECT * FROM orders WHERE order_no = ?");
+                $stmtCreated->execute([$orderNo]);
+                $createdOrder = $stmtCreated->fetch();
+
                 echo json_encode([
                     'success' => true,
                     'is_lucky_order' => true,
                     'insufficient_balance' => true,
-                    'difference' => $diff,
+                    'difference' => number_format($diff, 2, '.', ''),
                     'order' => [
+                        'id' => $createdOrder['id'],
                         'trigger_id' => $trigger['id'],
-                        'amount' => $orderAmt,
-                        'expected_return' => floatval($trigger['expected_return']),
-                        'transaction_hour' => date('Y-m-d H:i:s'),
-                        'product_name' => $trigger['product_name'] ?: 'Special VIP Combo Allocation'
+                        'order_no' => $createdOrder['order_no'],
+                        'amount' => number_format($orderAmt, 2, '.', ''),
+                        'expected_return' => number_format($expectedRet, 2, '.', ''),
+                        'transaction_hour' => $nowFormatted,
+                        'product_name' => $prodTitle,
+                        'product_image' => $prodImg
                     ]
                 ]);
                 exit;
             } else {
-                // User recharged enough so diff <= 0, deliver lucky order to execute and submit
                 echo json_encode([
                     'success' => true,
                     'is_lucky_order' => true,
@@ -1096,11 +1236,11 @@ try {
                     'product' => [
                         'id' => 999900 + intval($trigger['id']),
                         'trigger_id' => $trigger['id'],
-                        'name' => $trigger['product_name'] ?: 'Special VIP Combo Allocation',
-                        'price' => $orderAmt,
-                        'expected_return' => floatval($trigger['expected_return']),
-                        'image_url' => 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=400&auto=format&fit=crop&q=80',
-                        'transaction_hour' => date('Y-m-d H:i:s'),
+                        'name' => $trigger['product_name'] ?: 'VIP Combination Smart Order Bundle',
+                        'price' => number_format($orderAmt, 2, '.', ''),
+                        'expected_return' => number_format($expectedRet, 2, '.', ''),
+                        'image_url' => !empty($trigger['product_image']) ? $trigger['product_image'] : 'https://images.unsplash.com/photo-1558002038-1055907df827?w=300&auto=format&fit=crop&q=80',
+                        'transaction_hour' => $nowFormatted,
                         'is_lucky' => true
                     ]
                 ]);
@@ -1108,22 +1248,26 @@ try {
             }
         }
 
-        // Normal matching: pick product and calculate commission based on user's max_profit
         $stmtProd = $db->query("SELECT * FROM products ORDER BY RANDOM() LIMIT 1");
         $product = $stmtProd->fetch();
         if (!$product) {
-            echo json_encode(['success' => false, 'message' => 'Product pool empty.']);
-            exit;
+            $product = [
+                'id' => 1,
+                'name' => 'AutoCAD Electrical for Electrical and Automation Engineers',
+                'price' => 199.99,
+                'commission_rate' => $tierCfg['commission_rate'],
+                'image_url' => 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=300&auto=format&fit=crop&q=80'
+            ];
         }
 
         $price = floatval($product['price']);
-        $maxProfit = floatval($user['max_profit'] ?? 10.00);
+        $maxProfit = (isset($user['max_profit']) && floatval($user['max_profit']) > 0) ? floatval($user['max_profit']) : $tierCfg['max_profit'];
         $cycleProfit = floatval($user['cycle_profit'] ?? 0.00);
         $remProfit = max(0.0, round($maxProfit - $cycleProfit, 2));
-        $remTasks = max(1, intval($user['max_daily_tasks']) - intval($user['completed_tasks']));
+        $remTasks = max(1, $effectiveDailyTasks - intval($user['completed_tasks']));
 
         if ($remProfit <= 0) {
-            $comm = 0.00;
+            $comm = round($price * $tierCfg['commission_rate'], 2);
         } elseif ($remTasks === 1) {
             $comm = $remProfit;
         } else {
@@ -1134,13 +1278,16 @@ try {
 
         echo json_encode([
             'success' => true,
+            'is_lucky_order' => false,
+            'vip_level' => $vipLvl,
+            'vip_commission_rate' => $tierCfg['commission_rate'],
             'product' => [
                 'id' => $product['id'],
                 'name' => $product['name'],
-                'price' => $price,
-                'expected_return' => $comm,
+                'price' => number_format($price, 2, '.', ''),
+                'expected_return' => number_format($comm, 2, '.', ''),
                 'image_url' => $product['image_url'],
-                'transaction_hour' => date('Y-m-d H:i:s')
+                'transaction_hour' => $nowFormatted
             ]
         ]);
         exit;
@@ -1148,67 +1295,239 @@ try {
 
     // ----------------- TRADE: SUBMIT ORDER -----------------
     if ($method === 'POST' && $route === '/trade/submit-order') {
-        $user = requireUserAuth($db, $JWT_SECRET);
+        $userAuth = requireUserAuth($db, $JWT_SECRET);
         $body = getJsonInput();
 
-        $prodName = $body['product_name'] ?? 'Product';
-        $prodImg = $body['product_image'] ?? '';
-        $amount = floatval($body['amount'] ?? 0);
-        $comm = floatval($body['expected_return'] ?? 0);
+        $prodId = intval($body['product_id'] ?? 0);
+        $prodName = substr(strval($body['product_name'] ?? 'Product Review Task'), 0, 200);
+        $prodImg = substr(strval($body['product_image'] ?? ''), 0, 500);
+        $amountInput = max(0.0, floatval($body['amount'] ?? 0));
+        $commInput = floatval($body['expected_return'] ?? 0);
         $triggerId = intval($body['trigger_id'] ?? 0);
-
-        // Deactivate trigger if this was a lucky/minus order
-        if ($triggerId > 0) {
-            $db->prepare("UPDATE lucky_order_triggers SET is_active = 0 WHERE id = ? AND user_id = ?")->execute([$triggerId, $user['id']]);
-        }
-
         $orderNo = 'ORD' . date('YmdHis') . random_int(100, 999);
         $now = date('Y-m-d H:i:s');
 
-        // Create completed order and credit commission
-        $db->prepare("
-            INSERT INTO orders (order_no, user_id, product_name, product_image, amount, commission, status, is_lucky_order, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 'completed', ?, ?)
-        ")->execute([$orderNo, $user['id'], $prodName, $prodImg, $amount, $comm, ($triggerId > 0 ? 1 : 0), $now]);
-
-        $newBal = round(floatval($user['balance']) + $comm, 2);
-        $newTasks = intval($user['completed_tasks']) + 1;
-        $newCycleProfit = round(floatval($user['cycle_profit'] ?? 0.0) + $comm, 2);
-
-        $db->prepare("UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ? WHERE id = ?")
-           ->execute([$newBal, $newTasks, $newCycleProfit, $user['id']]);
-
-        // Referral commission kickback to inviter
-        if (!empty($user['invited_by'])) {
-            $refComm = round($comm * 0.16, 2);
-            $db->prepare("UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE username = ?")->execute([$refComm, $user['invited_by']]);
-        }
-
-        // 2-Account Partner Team Bonus: When user completes full cycle (e.g. 60 tasks), 10% of their total cycle profit is sent to partner's account
-        $maxDailyQuota = intval($user['max_daily_tasks'] ?? 60);
-        if ($newTasks >= $maxDailyQuota && !empty($user['bound_partner_id'])) {
-            $partnerId = intval($user['bound_partner_id']);
-            $profitBasis = floatval($newCycleProfit);
-            if ($profitBasis <= 0) {
-                $profitBasis = floatval($user['max_profit'] ?? 10.00);
+        $outcome = runTransaction($db, function() use ($db, $userAuth, $prodId, $prodName, $prodImg, $amountInput, $commInput, $triggerId, $orderNo, $now) {
+            $stmtU = $db->prepare("SELECT * FROM users WHERE id = ?");
+            $stmtU->execute([$userAuth['id']]);
+            $user = $stmtU->fetch();
+            if (!$user) return ['error' => 401, 'message' => 'User not found.'];
+            if (isset($user['tasks_allowed']) && intval($user['tasks_allowed']) === 0) {
+                return ['error' => 403, 'message' => 'Task matching is currently paused for your account.'];
             }
-            $partnerBonus = round($profitBasis * 0.10, 2);
-            if ($partnerBonus > 0) {
-                $db->prepare("UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE id = ?")
-                   ->execute([$partnerBonus, $partnerId]);
-                $rewardOrderNo = 'REW' . date('YmdHis') . random_int(100, 999);
-                $rewardTitle = "Partner Team 10% Profit Bonus (Partner {$user['username']} completed {$maxDailyQuota} tasks)";
-                $db->prepare("INSERT INTO orders (order_no, user_id, product_name, product_image, amount, commission, status, is_lucky_order, created_at) VALUES (?, ?, ?, '', 0, ?, 'completed', 0, ?)")
-                   ->execute([$rewardOrderNo, $partnerId, $rewardTitle, $partnerBonus, $now]);
+
+            $stmtPend = $db->prepare("SELECT id FROM orders WHERE user_id = ? AND status = 'unprepared' LIMIT 1");
+            $stmtPend->execute([$user['id']]);
+            if ($stmtPend->fetch()) {
+                return ['error' => 400, 'message' => 'You still have unfinished orders.'];
             }
+
+            $vipLvl = max(1, intval($user['vip_level'] ?? 1));
+            $tierCfg = getVipTierConfig($db, $vipLvl);
+            $effectiveDailyTasks = (intval($user['max_daily_tasks'] ?? 0) > 0) ? intval($user['max_daily_tasks']) : $tierCfg['daily_tasks'];
+            if (intval($user['completed_tasks']) >= $effectiveDailyTasks) {
+                return ['error' => 400, 'message' => 'Daily tasks already finished.'];
+            }
+
+            $orderAmt = $amountInput;
+            $comm = $commInput;
+            $finalName = $prodName;
+            $finalImg = $prodImg;
+
+            if ($triggerId > 0) {
+                $stmtTrig = $db->prepare("SELECT * FROM lucky_order_triggers WHERE id = ? AND user_id = ? AND is_active = 1");
+                $stmtTrig->execute([$triggerId, $user['id']]);
+                $trigger = $stmtTrig->fetch();
+                if (!$trigger) {
+                    return ['error' => 400, 'message' => 'Lucky order trigger is no longer active.'];
+                }
+                $userBal = floatval($user['balance']);
+                $minusAmt = floatval($trigger['minus_amount'] ?? 0);
+                $orderAmt = floatval($trigger['amount'] ?? 0);
+                if ($minusAmt > 0 && $orderAmt <= 0) {
+                    $orderAmt = max(10.0, round($userBal + $minusAmt, 2));
+                }
+                if ($userBal < $orderAmt) {
+                    return ['error' => 400, 'message' => 'Insufficient balance for this lucky order.'];
+                }
+                $comm = max(0.01, floatval($trigger['expected_return'] ?? 0));
+                if (!empty($trigger['product_name'])) $finalName = $trigger['product_name'];
+                if (!empty($trigger['product_image'])) $finalImg = $trigger['product_image'];
+                $db->prepare("UPDATE lucky_order_triggers SET is_active = 0 WHERE id = ? AND user_id = ?")->execute([$triggerId, $user['id']]);
+            } else {
+                if (!is_finite($comm) || $comm <= 0) {
+                    return ['error' => 400, 'message' => 'Invalid order commission amount.'];
+                }
+                if ($prodId > 0) {
+                    $stmtP = $db->prepare("SELECT price FROM products WHERE id = ?");
+                    $stmtP->execute([$prodId]);
+                    $pPrice = $stmtP->fetchColumn();
+                    if ($pPrice !== false) {
+                        $orderAmt = floatval($pPrice);
+                    }
+                }
+                $maxProfitCap = (isset($user['max_profit']) && floatval($user['max_profit']) > 0) ? floatval($user['max_profit']) : $tierCfg['max_profit'];
+                $rateUpper = round($orderAmt * $tierCfg['commission_rate'] * 2, 2);
+                $safeCap = max(1.0, $maxProfitCap, $rateUpper);
+                $comm = round(min($comm, $safeCap), 2);
+            }
+
+            $db->prepare("
+                INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at, completed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', ?, 0, ?, ?)
+            ")->execute([$orderNo, $user['id'], $prodId, $finalName, $finalImg, $orderAmt, $comm, ($triggerId > 0 ? 1 : 0), $now, $now]);
+
+            $newBal = round(floatval($user['balance']) + $comm, 2);
+            $newTasks = intval($user['completed_tasks']) + 1;
+            $newCycleProfit = round(floatval($user['cycle_profit'] ?? 0.0) + $comm, 2);
+
+            $db->prepare("UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ? WHERE id = ?")
+               ->execute([$newBal, $newTasks, $newCycleProfit, $user['id']]);
+
+            if (!empty($user['invited_by'])) {
+                $l1Rate = floatval(getSettingVal($db, 'referral_commission_l1', '0.16'));
+                $refComm = round($comm * $l1Rate, 2);
+                if ($refComm > 0) {
+                    $db->prepare("UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE invite_code = ? OR username = ?")
+                       ->execute([$refComm, $user['invited_by'], $user['invited_by']]);
+                }
+            }
+
+            if ($newTasks >= $effectiveDailyTasks && !empty($user['bound_partner_id'])) {
+                $partnerId = intval($user['bound_partner_id']);
+                $profitBasis = $newCycleProfit > 0 ? $newCycleProfit : floatval($user['max_profit'] ?? $tierCfg['max_profit']);
+                $partnerBonus = round($profitBasis * 0.10, 2);
+                if ($partnerBonus > 0) {
+                    $db->prepare("UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE id = ?")
+                       ->execute([$partnerBonus, $partnerId]);
+                    $rewardOrderNo = 'REW' . date('YmdHis') . random_int(100, 999);
+                    $rewardTitle = "Partner Team 10% Profit Bonus (Partner {$user['username']} completed {$effectiveDailyTasks} tasks)";
+                    $db->prepare("INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at, completed_at) VALUES (?, ?, 0, ?, '', 0, ?, 'completed', 0, 0, ?, ?)")
+                       ->execute([$rewardOrderNo, $partnerId, $rewardTitle, $partnerBonus, $now, $now]);
+                }
+            }
+
+            return [
+                'new_balance' => $newBal,
+                'completed_tasks' => $newTasks,
+                'total_task' => $effectiveDailyTasks,
+                'cycle_profit' => $newCycleProfit
+            ];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode(['success' => false, 'message' => $outcome['message']]);
+            exit;
         }
 
         echo json_encode([
             'success' => true,
-            'message' => 'Order submitted successfully!',
-            'new_balance' => $newBal,
-            'completed_tasks' => $newTasks,
-            'cycle_profit' => $newCycleProfit
+            'message' => 'Successful operation',
+            'new_balance' => $outcome['new_balance'],
+            'completed_tasks' => $outcome['completed_tasks'],
+            'total_task' => $outcome['total_task'],
+            'cycle_profit' => $outcome['cycle_profit']
+        ]);
+        exit;
+    }
+
+    // ----------------- TRADE: COMPLETE UNPREPARED ORDER -----------------
+    if ($method === 'POST' && $route === '/trade/complete-unprepared-order') {
+        $userAuth = requireUserAuth($db, $JWT_SECRET);
+        $body = getJsonInput();
+        $orderId = intval($body['order_id'] ?? 0);
+        $now = date('Y-m-d H:i:s');
+
+        $outcome = runTransaction($db, function() use ($db, $userAuth, $orderId, $now) {
+            $stmtU = $db->prepare("SELECT * FROM users WHERE id = ?");
+            $stmtU->execute([$userAuth['id']]);
+            $user = $stmtU->fetch();
+
+            $stmtOrd = $db->prepare("SELECT * FROM orders WHERE id = ? AND user_id = ? AND status = 'unprepared'");
+            $stmtOrd->execute([$orderId, $user['id']]);
+            $order = $stmtOrd->fetch();
+            if (!$order) {
+                return ['error' => 404, 'message' => 'Unprepared order not found.'];
+            }
+
+            $userBal = floatval($user['balance']);
+            $orderAmt = floatval($order['amount']);
+            if ($userBal < $orderAmt) {
+                $diff = round($orderAmt - $userBal, 2);
+                return [
+                    'error' => 400,
+                    'code' => 'INSUFFICIENT_BALANCE',
+                    'difference' => $diff,
+                    'message' => "Insufficient balance! You need {$diff} USDT more to complete this order."
+                ];
+            }
+
+            $upd = $db->prepare("UPDATE orders SET status = 'completed', difference_amount = 0, completed_at = ? WHERE id = ? AND status = 'unprepared'");
+            $upd->execute([$now, $order['id']]);
+            if ($upd->rowCount() !== 1) {
+                return ['error' => 400, 'message' => 'Order already processed.'];
+            }
+
+            $vipLvl = max(1, intval($user['vip_level'] ?? 1));
+            $tierCfg = getVipTierConfig($db, $vipLvl);
+            $effectiveDailyTasks = (intval($user['max_daily_tasks'] ?? 0) > 0) ? intval($user['max_daily_tasks']) : $tierCfg['daily_tasks'];
+            $comm = floatval($order['commission'] ?? 0);
+
+            $newBal = round($userBal + $comm, 2);
+            $newTasks = intval($user['completed_tasks']) + 1;
+            $newCycleProfit = round(floatval($user['cycle_profit'] ?? 0.0) + $comm, 2);
+
+            $db->prepare("UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ? WHERE id = ?")
+               ->execute([$newBal, $newTasks, $newCycleProfit, $user['id']]);
+
+            if (!empty($user['invited_by'])) {
+                $l1Rate = floatval(getSettingVal($db, 'referral_commission_l1', '0.16'));
+                $refComm = round($comm * $l1Rate, 2);
+                if ($refComm > 0) {
+                    $db->prepare("UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE invite_code = ? OR username = ?")
+                       ->execute([$refComm, $user['invited_by'], $user['invited_by']]);
+                }
+            }
+
+            if ($newTasks >= $effectiveDailyTasks && !empty($user['bound_partner_id'])) {
+                $partnerId = intval($user['bound_partner_id']);
+                $profitBasis = $newCycleProfit > 0 ? $newCycleProfit : floatval($user['max_profit'] ?? $tierCfg['max_profit']);
+                $partnerBonus = round($profitBasis * 0.10, 2);
+                if ($partnerBonus > 0) {
+                    $db->prepare("UPDATE users SET team_commission_unclaimed = team_commission_unclaimed + ? WHERE id = ?")
+                       ->execute([$partnerBonus, $partnerId]);
+                    $rewardOrderNo = 'REW' . date('YmdHis') . random_int(100, 999);
+                    $rewardTitle = "Partner Team 10% Profit Bonus (Partner {$user['username']} completed {$effectiveDailyTasks} tasks)";
+                    $db->prepare("INSERT INTO orders (order_no, user_id, product_id, product_name, product_image, amount, commission, status, is_lucky_order, difference_amount, created_at, completed_at) VALUES (?, ?, 0, ?, '', 0, ?, 'completed', 0, 0, ?, ?)")
+                       ->execute([$rewardOrderNo, $partnerId, $rewardTitle, $partnerBonus, $now, $now]);
+                }
+            }
+
+            return [
+                'new_balance' => $newBal,
+                'completed_tasks' => $newTasks,
+                'cycle_profit' => $newCycleProfit
+            ];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode([
+                'success' => false,
+                'code' => $outcome['code'] ?? null,
+                'difference' => $outcome['difference'] ?? null,
+                'message' => $outcome['message']
+            ]);
+            exit;
+        }
+
+        echo json_encode([
+            'success' => true,
+            'message' => 'Successful operation',
+            'new_balance' => $outcome['new_balance'],
+            'completed_tasks' => $outcome['completed_tasks'],
+            'cycle_profit' => $outcome['cycle_profit']
         ]);
         exit;
     }
@@ -1223,8 +1542,8 @@ try {
         while ($m = $stmt->fetch()) {
             $team[] = [
                 'username' => $m['username'],
-                'contributions' => round(floatval($m['balance']) * 0.05, 2),
-                'state' => $m['status'] === 'active' ? 'Normal' : 'Disabled'
+                'contributions' => round(intval($m['completed_tasks']) * 0.75, 2),
+                'state' => $m['status'] === 'active' ? 'Open up' : 'Frozen'
             ];
         }
 
@@ -1237,6 +1556,7 @@ try {
             'success' => true,
             'balance' => floatval($user['balance']),
             'commission' => floatval($user['team_commission_unclaimed'] ?? 0),
+            'unclaimed_commission' => floatval($user['team_commission_unclaimed'] ?? 0),
             'total_people' => count($team),
             'invite_code' => $user['invite_code'],
             'bound_partner' => $user['bound_partner_username'] ?? null,
@@ -1250,18 +1570,38 @@ try {
     }
 
     if ($method === 'POST' && ($route === '/team/claim-commission' || $route === '/team/receive-commission')) {
-        $user = requireUserAuth($db, $JWT_SECRET);
-        $unclaimed = floatval($user['team_commission_unclaimed'] ?? 0);
-        if ($unclaimed <= 0) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'No commission available to receive.']);
+        $userAuth = requireUserAuth($db, $JWT_SECRET);
+        $outcome = runTransaction($db, function() use ($db, $userAuth) {
+            $stmtU = $db->prepare("SELECT id, balance, team_commission_unclaimed FROM users WHERE id = ?");
+            $stmtU->execute([$userAuth['id']]);
+            $user = $stmtU->fetch();
+            $unclaimed = round(floatval($user['team_commission_unclaimed'] ?? 0), 2);
+            if ($unclaimed <= 0) {
+                return ['error' => 400, 'message' => 'No commission available to receive.'];
+            }
+            $upd = $db->prepare("UPDATE users SET balance = ROUND(balance + ?, 2), team_commission_unclaimed = 0.00 WHERE id = ? AND team_commission_unclaimed >= ?");
+            $upd->execute([$unclaimed, $user['id'], $unclaimed]);
+            if ($upd->rowCount() !== 1) {
+                return ['error' => 400, 'message' => 'No commission available to receive.'];
+            }
+            $stmtBal = $db->prepare("SELECT balance FROM users WHERE id = ?");
+            $stmtBal->execute([$user['id']]);
+            return ['claim' => $unclaimed, 'new_balance' => round(floatval($stmtBal->fetchColumn()), 2)];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode(['success' => false, 'message' => $outcome['message']]);
             exit;
         }
 
-        $newBal = round(floatval($user['balance']) + $unclaimed, 2);
-        $db->prepare("UPDATE users SET balance = ?, team_commission_unclaimed = 0.00 WHERE id = ?")->execute([$newBal, $user['id']]);
-
-        echo json_encode(['success' => true, 'message' => "Received {$unclaimed} USDT commission!", 'new_balance' => $newBal]);
+        echo json_encode([
+            'success' => true,
+            'message' => 'Successful operation',
+            'claimed_amount' => $outcome['claim'],
+            'new_balance' => $outcome['new_balance'],
+            'new_commission' => 0.00
+        ]);
         exit;
     }
 
@@ -1297,7 +1637,8 @@ try {
         $proofPath = '';
         if (!empty($_FILES['proof']) && $_FILES['proof']['error'] === UPLOAD_ERR_OK) {
             $ext = strtolower(pathinfo($_FILES['proof']['name'], PATHINFO_EXTENSION));
-            if (in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp']) && $_FILES['proof']['size'] <= 10 * 1024 * 1024) {
+            $imgInfo = @getimagesize($_FILES['proof']['tmp_name']);
+            if ($imgInfo !== false && in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp']) && $_FILES['proof']['size'] <= 5 * 1024 * 1024) {
                 $uploadDir = __DIR__ . '/public/uploads';
                 if (!is_dir($uploadDir)) {
                     @mkdir($uploadDir, 0755, true);
@@ -1306,12 +1647,16 @@ try {
                 if (@move_uploaded_file($_FILES['proof']['tmp_name'], $uploadDir . '/' . $filename)) {
                     $proofPath = '/uploads/' . $filename;
                 }
+            } else {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Only PNG, JPG, WEBP, or GIF receipt images up to 5MB are allowed.']);
+                exit;
             }
         }
 
         $now = date('Y-m-d H:i:s');
-        $db->prepare("INSERT INTO recharges (user_id, amount, txid, proof_image, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
-           ->execute([$user['id'], $amount, $txid, $proofPath, $now]);
+        $db->prepare("INSERT INTO recharges (user_id, amount, payment_method, txid, proof_image, status, created_at) VALUES (?, ?, 'TRC20-USDT', ?, ?, 'pending', ?)")
+           ->execute([$user['id'], $amount, substr($txid, 0, 128), $proofPath, $now]);
 
         echo json_encode(['success' => true, 'message' => 'Deposit voucher submitted! Awaiting administrator confirmation.']);
         exit;
@@ -1344,63 +1689,72 @@ try {
 
     // ----------------- WITHDRAWAL SUBMIT -----------------
     if ($method === 'POST' && $route === '/withdraw/submit') {
-        $user = requireUserAuth($db, $JWT_SECRET);
+        $userAuth = requireUserAuth($db, $JWT_SECRET);
         $body = getJsonInput();
 
-        // 1. Must complete all daily tasks first (Client can only withdraw when tasks completed)
-        if (intval($user['completed_tasks']) < intval($user['max_daily_tasks'])) {
-            http_response_code(400);
-            echo json_encode([
-                'success' => false,
-                'message' => "You must complete all daily tasks ({$user['completed_tasks']}/{$user['max_daily_tasks']} completed) before submitting a withdrawal."
-            ]);
-            exit;
-        }
+        $amount = round(floatval($body['amount'] ?? 0), 2);
+        $pin = trim(strval($body['withdrawal_pin'] ?? ''));
+        $addrInput = trim(strval($body['trc20_address'] ?? ''));
 
-        // 2. Unfinished orders check
-        $stmtUnf = $db->prepare("SELECT COUNT(*) FROM orders WHERE user_id = ? AND status != 'completed'");
-        $stmtUnf->execute([$user['id']]);
-        if ($stmtUnf->fetchColumn() > 0) {
-            http_response_code(400);
-            echo json_encode([
-                'success' => false,
-                'message' => 'You have unfinished orders. Please complete all pending tasks before withdrawing.'
-            ]);
-            exit;
-        }
-
-        $amount = floatval($body['amount'] ?? 0);
-        $pin = $body['withdrawal_pin'] ?? '';
-        $addr = trim($body['trc20_address'] ?? $user['trc20_address']);
-
-        $minWith = floatval($db->query("SELECT value FROM system_settings WHERE key = 'min_withdraw'")->fetchColumn() ?: 30);
-        $maxWith = floatval($db->query("SELECT value FROM system_settings WHERE key = 'max_withdraw'")->fetchColumn() ?: 50000);
-        if ($amount < $minWith || ($maxWith > 0 && $amount > $maxWith)) {
+        $minWith = floatval(getSettingVal($db, 'min_withdraw', '30'));
+        $maxWith = floatval(getSettingVal($db, 'max_withdraw', '50000'));
+        if (!is_finite($amount) || $amount < $minWith || ($maxWith > 0 && $amount > $maxWith)) {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => "Withdrawal amount must be between {$minWith} and {$maxWith} USDT."]);
             exit;
         }
 
-        if ($amount > floatval($user['balance'])) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Insufficient available balance.']);
+        $outcome = runTransaction($db, function() use ($db, $userAuth, $amount, $pin, $addrInput) {
+            $stmtU = $db->prepare("SELECT * FROM users WHERE id = ?");
+            $stmtU->execute([$userAuth['id']]);
+            $user = $stmtU->fetch();
+            if (!$user) return ['error' => 401, 'message' => 'User not found.'];
+
+            $vipLvl = max(1, intval($user['vip_level'] ?? 1));
+            $tierCfg = getVipTierConfig($db, $vipLvl);
+            $effectiveDailyTasks = (intval($user['max_daily_tasks'] ?? 0) > 0) ? intval($user['max_daily_tasks']) : $tierCfg['daily_tasks'];
+
+            if (intval($user['completed_tasks']) < $effectiveDailyTasks) {
+                return ['error' => 400, 'message' => "You must complete all daily tasks ({$user['completed_tasks']}/{$effectiveDailyTasks} completed) before submitting a withdrawal."];
+            }
+
+            $stmtUnf = $db->prepare("SELECT COUNT(*) FROM orders WHERE user_id = ? AND status != 'completed'");
+            $stmtUnf->execute([$user['id']]);
+            if ($stmtUnf->fetchColumn() > 0) {
+                return ['error' => 400, 'message' => 'You have unfinished orders. Please complete all pending tasks before withdrawing.'];
+            }
+
+            if (!empty($user['withdrawal_pin']) && $user['withdrawal_pin'] !== $pin) {
+                return ['error' => 400, 'message' => 'Incorrect withdrawal PIN.'];
+            }
+
+            $addr = !empty($addrInput) ? $addrInput : trim(strval($user['trc20_address'] ?? ''));
+            if (strlen($addr) < 20) {
+                return ['error' => 400, 'message' => 'Please provide a valid TRC-20 withdrawal address.'];
+            }
+
+            if (floatval($user['balance']) < $amount) {
+                return ['error' => 400, 'message' => 'Insufficient available balance.'];
+            }
+
+            $upd = $db->prepare("UPDATE users SET balance = ROUND(balance - ?, 2), frozen_balance = ROUND(frozen_balance + ?, 2), trc20_address = ? WHERE id = ? AND balance >= ?");
+            $upd->execute([$amount, $amount, (!empty($user['trc20_address']) ? $user['trc20_address'] : $addr), $user['id'], $amount]);
+            if ($upd->rowCount() !== 1) {
+                return ['error' => 400, 'message' => 'Insufficient available balance.'];
+            }
+
+            $now = date('Y-m-d H:i:s');
+            $db->prepare("INSERT INTO withdrawals (user_id, amount, trc20_address, fee, actual_amount, status, created_at) VALUES (?, ?, ?, 0.00, ?, 'pending', ?)")
+               ->execute([$user['id'], $amount, $addr, $amount, $now]);
+
+            return ['ok' => true];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode(['success' => false, 'message' => $outcome['message']]);
             exit;
         }
-
-        if ($user['withdrawal_pin'] && $user['withdrawal_pin'] !== $pin) {
-            http_response_code(400);
-            echo json_encode(['success' => false, 'message' => 'Incorrect withdrawal PIN.']);
-            exit;
-        }
-
-        $now = date('Y-m-d H:i:s');
-        $newBal = round(floatval($user['balance']) - $amount, 2);
-        $newFrozen = round(floatval($user['frozen_balance']) + $amount, 2);
-
-        $savedAddr = !empty($user['trc20_address']) ? $user['trc20_address'] : $addr;
-        $db->prepare("UPDATE users SET balance = ?, frozen_balance = ?, trc20_address = ? WHERE id = ?")->execute([$newBal, $newFrozen, $savedAddr, $user['id']]);
-        $db->prepare("INSERT INTO withdrawals (user_id, amount, trc20_address, actual_amount, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
-           ->execute([$user['id'], $amount, $addr, $amount, $now]);
 
         echo json_encode(['success' => true, 'message' => "Withdrawal request for {$amount} USDT submitted successfully."]);
         exit;
@@ -1499,12 +1853,25 @@ try {
         exit;
     }
 
-    // Admin Users List & Creation (RBAC: Scoped to own invited/added/assigned users for non-superadmin)
+    // Admin Users List & Creation (RBAC: Scoped to own invited/added/assigned users for non-superadmin, supports ?q= search)
     if ($method === 'GET' && $route === '/admin/users') {
         $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'finance', 'operations']);
         $whereUser = getAdminUserFilterSql($admin, 'u');
         $stmt = $db->query("SELECT u.id, u.username, u.balance, u.frozen_balance, u.team_commission_unclaimed, u.completed_tasks, u.max_daily_tasks, u.max_profit, u.cycle_profit, u.vip_level, u.invite_code, u.invited_by, u.status, u.tasks_allowed, u.bound_partner_id, u.bound_partner_username, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.created_at FROM users u WHERE {$whereUser} ORDER BY u.id DESC");
-        echo json_encode(['success' => true, 'users' => $stmt->fetchAll(), 'caller_role' => $admin['role'], 'caller_username' => $admin['username']]);
+        $users = $stmt->fetchAll() ?: [];
+        $q = strtolower(trim(strval($_GET['q'] ?? '')));
+        if ($q !== '') {
+            $users = array_values(array_filter($users, function($u) use ($q) {
+                return strpos(strval($u['id']), $q) !== false
+                    || strpos(strtolower($u['username'] ?? ''), $q) !== false
+                    || strpos(strtolower($u['invite_code'] ?? ''), $q) !== false
+                    || strpos(strtolower($u['invited_by'] ?? ''), $q) !== false
+                    || strpos(strtolower($u['assigned_admin_username'] ?? ''), $q) !== false
+                    || strpos(strtolower($u['bound_partner_username'] ?? ''), $q) !== false
+                    || strpos('vip ' . strval($u['vip_level'] ?? 1), $q) !== false;
+            }));
+        }
+        echo json_encode(['success' => true, 'users' => $users, 'caller_role' => $admin['role'], 'caller_username' => $admin['username']]);
         exit;
     }
 
@@ -1513,10 +1880,11 @@ try {
         $body = getJsonInput();
         $username = trim($body['username'] ?? '');
         $password = $body['password'] ?? '';
+        $vip = max(1, intval($body['vip_level'] ?? 1));
+        $tierCfg = getVipTierConfig($db, $vip);
         $balance = floatval($body['balance'] ?? 0);
-        $dailyTasks = intval($body['max_daily_tasks'] ?? 60);
-        $maxProfit = floatval($body['max_profit'] ?? 10.00);
-        $vip = intval($body['vip_level'] ?? 1);
+        $dailyTasks = (!empty($body['max_daily_tasks']) && intval($body['max_daily_tasks']) > 0) ? intval($body['max_daily_tasks']) : $tierCfg['daily_tasks'];
+        $maxProfit = isset($body['max_profit']) ? floatval($body['max_profit']) : $tierCfg['max_profit'];
         $pin = trim($body['withdrawal_pin'] ?? '');
         if (!preg_match('/^\d{4,6}$/', $pin)) {
             http_response_code(400);
@@ -1527,7 +1895,6 @@ try {
         $tasksAllowed = isset($body['tasks_allowed']) ? intval($body['tasks_allowed']) : 1;
         $now = date('Y-m-d H:i:s');
 
-        // RBAC: Non-superadmin automatically assigns new user to themselves
         $assignedId = ($admin['role'] === 'superadmin' && !empty($body['assigned_admin_id'])) ? intval($body['assigned_admin_id']) : $admin['id'];
         $assignedName = ($admin['role'] === 'superadmin' && !empty($body['assigned_admin_username'])) ? trim($body['assigned_admin_username']) : $admin['username'];
 
@@ -1545,6 +1912,7 @@ try {
                 'balance' => $balance,
                 'max_daily_tasks' => $dailyTasks,
                 'max_profit' => $maxProfit,
+                'vip_level' => $vip,
                 'invite_code' => $code,
                 'tasks_allowed' => $tasksAllowed,
                 'assigned_admin_username' => $assignedName
@@ -1622,7 +1990,15 @@ try {
     if ($method === 'DELETE' && preg_match('#^/admin/users/(\d+)$#', $route, $m)) {
         requireAdminAuth($db, $JWT_SECRET, ['superadmin']);
         $uid = intval($m[1]);
-        $db->prepare("DELETE FROM users WHERE id = ?")->execute([$uid]);
+        runTransaction($db, function() use ($db, $uid) {
+            $db->prepare("UPDATE users SET bound_partner_id = NULL, bound_partner_username = NULL, partner_bound_at = NULL WHERE bound_partner_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM vip_upgrade_requests WHERE user_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM orders WHERE user_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM lucky_order_triggers WHERE user_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM recharges WHERE user_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM withdrawals WHERE user_id = ?")->execute([$uid]);
+            $db->prepare("DELETE FROM users WHERE id = ?")->execute([$uid]);
+        });
         echo json_encode(['success' => true, 'message' => "User #{$uid} deleted successfully."]);
         exit;
     }
@@ -1911,7 +2287,7 @@ try {
         exit;
     }
 
-    // Admin Direct Set VIP Tier for Any User
+    // Admin Direct Set VIP Tier for Any User (Supports VIP 1..5 and onwards)
     if ($method === 'POST' && preg_match('#^/admin/users/(\d+)/set-vip$#', $route, $m)) {
         $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
         $uid = intval($m[1]);
@@ -1930,10 +2306,10 @@ try {
         }
 
         $body = getJsonInput();
-        $newVip = max(1, min(5, intval($body['vip_level'] ?? 1)));
+        $newVip = max(1, intval($body['vip_level'] ?? 1));
         $tierCfg = getVipTierConfig($db, $newVip);
-        $dailyTasks = isset($body['max_daily_tasks']) && intval($body['max_daily_tasks']) > 0 ? intval($body['max_daily_tasks']) : $tierCfg['daily_tasks'];
-        $maxProfit = isset($body['max_profit']) && floatval($body['max_profit']) >= 0 ? floatval($body['max_profit']) : $tierCfg['max_profit'];
+        $dailyTasks = (isset($body['max_daily_tasks']) && intval($body['max_daily_tasks']) > 0) ? intval($body['max_daily_tasks']) : $tierCfg['daily_tasks'];
+        $maxProfit = (isset($body['max_profit']) && floatval($body['max_profit']) >= 0) ? floatval($body['max_profit']) : $tierCfg['max_profit'];
 
         $db->prepare("UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
            ->execute([$newVip, $dailyTasks, $maxProfit, $uid]);
@@ -1944,14 +2320,15 @@ try {
                ->execute(["Upgraded directly to VIP {$newVip} by {$admin['username']}", $admin['username'], $now, $uid]);
         }
 
+        $ratePct = number_format($tierCfg['commission_rate'] * 100, 2);
         echo json_encode([
             'success' => true,
-            'message' => "{$targetUser['username']} updated to VIP {$newVip} ({$dailyTasks} daily tasks, max profit \${$maxProfit})."
+            'message' => "{$targetUser['username']} updated to VIP {$newVip} ({$dailyTasks} daily tasks, {$ratePct}% rate, \${$maxProfit} max profit)."
         ]);
         exit;
     }
 
-    // Admin VIP 2 Criteria & Config
+    // Admin VIP Criteria & Config
     if ($method === 'GET' && $route === '/admin/vip-config') {
         $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent', 'operations']);
         echo json_encode([
@@ -1997,7 +2374,7 @@ try {
         ");
         $rows = $stmt->fetchAll() ?: [];
         foreach ($rows as &$row) {
-            $eval = evaluateVip2Eligibility($db, ['id' => $row['user_id'], 'balance' => $row['live_balance'], 'invite_code' => $row['invite_code']]);
+            $eval = evaluateVipEligibility($db, ['id' => $row['user_id'], 'balance' => $row['live_balance'], 'invite_code' => $row['invite_code']], intval($row['requested_vip'] ?? 2));
             $row['live_eligible'] = $eval['eligible'];
             $row['live_orders'] = $eval['progress']['completed_orders'];
             $row['live_referrals'] = $eval['progress']['referrals'];
@@ -2038,19 +2415,29 @@ try {
         $notes = trim($body['notes'] ?? '');
         $now = date('Y-m-d H:i:s');
 
-        if ($action === 'approve') {
-            $targetVip = intval($vipReq['requested_vip'] ?? 2);
-            $tierCfg = getVipTierConfig($db, $targetVip);
-            $db->prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ?")
-               ->execute([$notes ?: "Approved for VIP {$targetVip}", $admin['username'], $now, $reqId]);
-            $db->prepare("UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
-               ->execute([$targetVip, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipReq['user_id']]);
-            echo json_encode(['success' => true, 'message' => "Approved! {$vipReq['username']} is now VIP {$targetVip} ({$tierCfg['daily_tasks']} daily tasks)."]);
-        } else {
-            $db->prepare("UPDATE vip_upgrade_requests SET status = 'rejected', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ?")
-               ->execute([$notes ?: 'Requirements not verified', $admin['username'], $now, $reqId]);
-            echo json_encode(['success' => true, 'message' => "VIP upgrade request for {$vipReq['username']} rejected."]);
+        $outcome = runTransaction($db, function() use ($db, $admin, $vipReq, $reqId, $action, $notes, $now) {
+            if ($action === 'approve') {
+                $targetVip = intval($vipReq['requested_vip'] ?? 2);
+                $tierCfg = getVipTierConfig($db, $targetVip);
+                $upd = $db->prepare("UPDATE vip_upgrade_requests SET status = 'approved', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ? AND status = 'pending'");
+                $upd->execute([$notes ?: "Approved for VIP {$targetVip}", $admin['username'], $now, $reqId]);
+                if ($upd->rowCount() !== 1) return ['error' => 400, 'message' => 'This VIP request has already been processed.'];
+                $db->prepare("UPDATE users SET vip_level = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")
+                   ->execute([$targetVip, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipReq['user_id']]);
+                return ['message' => "Approved! {$vipReq['username']} is now VIP {$targetVip} ({$tierCfg['daily_tasks']} daily tasks)."];
+            }
+            $upd = $db->prepare("UPDATE vip_upgrade_requests SET status = 'rejected', admin_notes = ?, reviewed_by = ?, processed_at = ? WHERE id = ? AND status = 'pending'");
+            $upd->execute([$notes ?: 'Requirements not verified', $admin['username'], $now, $reqId]);
+            if ($upd->rowCount() !== 1) return ['error' => 400, 'message' => 'This VIP request has already been processed.'];
+            return ['message' => "VIP upgrade request for {$vipReq['username']} rejected."];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode(['success' => false, 'message' => $outcome['message']]);
+            exit;
         }
+        echo json_encode(['success' => true, 'message' => $outcome['message']]);
         exit;
     }
 
@@ -2062,7 +2449,7 @@ try {
             SELECT r.*, u.username, u.balance as user_balance
             FROM recharges r
             JOIN users u ON r.user_id = u.id
-            WHERE ${filter}
+            WHERE {$filter}
             ORDER BY r.id DESC
         ");
         echo json_encode(['success' => true, 'recharges' => $stmt->fetchAll()]);
@@ -2070,7 +2457,7 @@ try {
     }
 
     if ($method === 'POST' && preg_match('#^/admin/recharges/(\d+)/process$#', $route, $m)) {
-        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance']);
         $rid = intval($m[1]);
         $stmt = $db->prepare("
             SELECT r.*, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.invited_by
@@ -2090,7 +2477,6 @@ try {
             echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage recharges for your assigned clients.']);
             exit;
         }
-
         if ($recharge['status'] !== 'pending') {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'This recharge request has already been processed.']);
@@ -2102,14 +2488,26 @@ try {
         $notes = trim($body['notes'] ?? '');
         $now = date('Y-m-d H:i:s');
 
-        if ($action === 'approve') {
-            $db->prepare("UPDATE recharges SET status = 'approved', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Approved by admin', $now, $rid]);
-            $db->prepare("UPDATE users SET balance = balance + ? WHERE id = ?")->execute([$recharge['amount'], $recharge['user_id']]);
-            echo json_encode(['success' => true, 'message' => "Recharge approved! {$recharge['amount']} USDT credited to user."]);
-        } else {
-            $db->prepare("UPDATE recharges SET status = 'rejected', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Rejected by admin', $now, $rid]);
-            echo json_encode(['success' => true, 'message' => 'Recharge rejected.']);
+        $outcome = runTransaction($db, function() use ($db, $recharge, $rid, $action, $notes, $now) {
+            if ($action === 'approve') {
+                $upd = $db->prepare("UPDATE recharges SET status = 'approved', admin_notes = ?, processed_at = ? WHERE id = ? AND status = 'pending'");
+                $upd->execute([$notes ?: 'Approved by admin', $now, $rid]);
+                if ($upd->rowCount() !== 1) return ['error' => 400, 'message' => 'This recharge request has already been processed.'];
+                $db->prepare("UPDATE users SET balance = ROUND(balance + ?, 2) WHERE id = ?")->execute([$recharge['amount'], $recharge['user_id']]);
+                return ['message' => "Recharge approved! {$recharge['amount']} USDT credited to user."];
+            }
+            $upd = $db->prepare("UPDATE recharges SET status = 'rejected', admin_notes = ?, processed_at = ? WHERE id = ? AND status = 'pending'");
+            $upd->execute([$notes ?: 'Rejected by admin', $now, $rid]);
+            if ($upd->rowCount() !== 1) return ['error' => 400, 'message' => 'This recharge request has already been processed.'];
+            return ['message' => 'Recharge rejected.'];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode(['success' => false, 'message' => $outcome['message']]);
+            exit;
         }
+        echo json_encode(['success' => true, 'message' => $outcome['message']]);
         exit;
     }
 
@@ -2121,7 +2519,7 @@ try {
             SELECT w.*, u.username, u.balance as user_balance
             FROM withdrawals w
             JOIN users u ON w.user_id = u.id
-            WHERE ${filter}
+            WHERE {$filter}
             ORDER BY w.id DESC
         ");
         echo json_encode(['success' => true, 'withdrawals' => $stmt->fetchAll()]);
@@ -2129,7 +2527,7 @@ try {
     }
 
     if ($method === 'POST' && preg_match('#^/admin/withdrawals/(\d+)/process$#', $route, $m)) {
-        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance', 'manager', 'agent']);
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'finance']);
         $wid = intval($m[1]);
         $stmt = $db->prepare("
             SELECT w.*, u.assigned_admin_id, u.assigned_admin_username, u.created_by_admin, u.invited_by
@@ -2149,7 +2547,6 @@ try {
             echo json_encode(['success' => false, 'message' => 'Access denied. You can only manage withdrawals for your assigned clients.']);
             exit;
         }
-
         if ($withdrawal['status'] !== 'pending') {
             http_response_code(400);
             echo json_encode(['success' => false, 'message' => 'This withdrawal request has already been processed.']);
@@ -2161,15 +2558,27 @@ try {
         $notes = trim($body['notes'] ?? '');
         $now = date('Y-m-d H:i:s');
 
-        if ($action === 'approve') {
-            $db->prepare("UPDATE withdrawals SET status = 'approved', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Transfer sent', $now, $wid]);
-            $db->prepare("UPDATE users SET frozen_balance = MAX(0, frozen_balance - ?) WHERE id = ?")->execute([$withdrawal['amount'], $withdrawal['user_id']]);
-            echo json_encode(['success' => true, 'message' => 'Withdrawal approved. Funds marked sent.']);
-        } else {
-            $db->prepare("UPDATE withdrawals SET status = 'rejected', admin_notes = ?, processed_at = ? WHERE id = ?")->execute([$notes ?: 'Rejected by admin', $now, $wid]);
-            $db->prepare("UPDATE users SET balance = balance + ?, frozen_balance = MAX(0, frozen_balance - ?) WHERE id = ?")->execute([$withdrawal['amount'], $withdrawal['amount'], $withdrawal['user_id']]);
-            echo json_encode(['success' => true, 'message' => 'Withdrawal rejected and balance refunded to user.']);
+        $outcome = runTransaction($db, function() use ($db, $withdrawal, $wid, $action, $notes, $now) {
+            if ($action === 'approve') {
+                $upd = $db->prepare("UPDATE withdrawals SET status = 'approved', admin_notes = ?, processed_at = ? WHERE id = ? AND status = 'pending'");
+                $upd->execute([$notes ?: 'Transfer sent', $now, $wid]);
+                if ($upd->rowCount() !== 1) return ['error' => 400, 'message' => 'This withdrawal request has already been processed.'];
+                $db->prepare("UPDATE users SET frozen_balance = MAX(0, ROUND(frozen_balance - ?, 2)) WHERE id = ?")->execute([$withdrawal['amount'], $withdrawal['user_id']]);
+                return ['message' => 'Withdrawal approved. Funds marked sent.'];
+            }
+            $upd = $db->prepare("UPDATE withdrawals SET status = 'rejected', admin_notes = ?, processed_at = ? WHERE id = ? AND status = 'pending'");
+            $upd->execute([$notes ?: 'Rejected by admin', $now, $wid]);
+            if ($upd->rowCount() !== 1) return ['error' => 400, 'message' => 'This withdrawal request has already been processed.'];
+            $db->prepare("UPDATE users SET balance = ROUND(balance + ?, 2), frozen_balance = MAX(0, ROUND(frozen_balance - ?, 2)) WHERE id = ?")->execute([$withdrawal['amount'], $withdrawal['amount'], $withdrawal['user_id']]);
+            return ['message' => 'Withdrawal rejected and balance refunded to user.'];
+        });
+
+        if (isset($outcome['error'])) {
+            http_response_code($outcome['error']);
+            echo json_encode(['success' => false, 'message' => $outcome['message']]);
+            exit;
         }
+        echo json_encode(['success' => true, 'message' => $outcome['message']]);
         exit;
     }
 
@@ -2206,7 +2615,13 @@ try {
             $stmt = $db->prepare("SELECT * FROM admin_invite_codes WHERE LOWER(created_by) = LOWER(?) ORDER BY id DESC");
             $stmt->execute([$admin['username']]);
         }
-        echo json_encode(['success' => true, 'codes' => $stmt->fetchAll()]);
+        $rows = $stmt->fetchAll() ?: [];
+        $codes = array_map(function($c) {
+            $c['times_used'] = intval($c['used_count'] ?? 0);
+            $c['is_active'] = ($c['status'] === 'active') ? 1 : 0;
+            return $c;
+        }, $rows);
+        echo json_encode(['success' => true, 'codes' => $codes]);
         exit;
     }
 
@@ -2216,10 +2631,19 @@ try {
         $code = strtoupper(trim($body['code'] ?? $body['custom_code'] ?? ''));
         $bonus = floatval($body['bonus_balance'] ?? 200.00);
         $maxUses = intval($body['max_uses'] ?? 1);
-        $vip = intval($body['vip_level'] ?? 1);
+        $vip = max(1, intval($body['vip_level'] ?? 1));
         $now = date('Y-m-d H:i:s');
 
         if (!empty($code)) {
+            $stmtDup1 = $db->prepare("SELECT id FROM admin_invite_codes WHERE code = ?");
+            $stmtDup1->execute([$code]);
+            $stmtDup2 = $db->prepare("SELECT id FROM users WHERE invite_code = ?");
+            $stmtDup2->execute([$code]);
+            if ($stmtDup1->fetch() || $stmtDup2->fetch()) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => "Code \"{$code}\" already exists. Please choose another."]);
+                exit;
+            }
             $insert = $db->prepare("INSERT INTO admin_invite_codes (code, bonus_balance, max_uses, used_count, vip_level, status, created_by, created_at) VALUES (?, ?, ?, 0, ?, 'active', ?, ?)");
             $insert->execute([$code, $bonus, $maxUses, $vip, $admin['username'], $now]);
             echo json_encode(['success' => true, 'message' => "Custom VIP Code {$code} created!", 'codes' => [$code]]);

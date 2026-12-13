@@ -1,13 +1,14 @@
-name: Deploy to Hosting
+name: Deploy to Hosting (ali-express.tech)
 
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   web-deploy:
-    name: Deploy to Web Hosting via FTP
+    name: Deploy to ali-express.tech via FTP
     runs-on: ubuntu-latest
     steps:
       - name: 🚚 Checkout Repository Code
@@ -18,16 +19,22 @@ jobs:
       - name: 📂 Sync Files to Hosting Server
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.FTP_SERVER || 'new.reserve-hotels.online' }}
-          username: ${{ secrets.FTP_USERNAME || 'Admin1@new.reserve-hotels.online' }}
+          server: ${{ secrets.FTP_SERVER || 'ftp.ali-express.tech' }}
+          username: ${{ secrets.FTP_USERNAME || 'u917400531.adminnew' }}
           password: ${{ secrets.FTP_PASSWORD }}
           port: ${{ secrets.FTP_PORT || 21 }}
           protocol: ftp
-          server-dir: ./
+          # Hostinger FTP user u917400531.adminnew maps directly to /home/u917400531/domains/ali-express.tech/public_html
+          # Set secrets.FTP_SERVER_DIR to /home/u917400531/domains/ali-express.tech/public_html/ if using a root FTP account
+          server-dir: ${{ secrets.FTP_SERVER_DIR || './' }}
           exclude: |
             **/.git*
             **/.git*/**
             **/node_modules/**
+            **/.env
+            **/*.sqlite*
+            **/platform.db*
+            **/uploads/**
             **/*.zip
             **/*.py
             **/New-Reservations-Export/**
