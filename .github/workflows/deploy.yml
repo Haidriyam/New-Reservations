@@ -1,4 +1,4 @@
-name: Deploy to Hosting (ali-express.tech)
+name: Deploy to Hosting (ali-express.live)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   web-deploy:
-    name: Deploy to ali-express.tech via FTP
+    name: Deploy to ali-express.live via FTP
     runs-on: ubuntu-latest
     steps:
       - name: 🚚 Checkout Repository Code
@@ -19,13 +19,13 @@ jobs:
       - name: 📂 Sync Files to Hosting Server
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.FTP_SERVER || 'ftp.ali-express.tech' }}
+          server: ${{ secrets.FTP_SERVER || 'ftp.ali-express.live' }}
           username: ${{ secrets.FTP_USERNAME || 'u917400531.adminnew' }}
           password: ${{ secrets.FTP_PASSWORD }}
           port: ${{ secrets.FTP_PORT || 21 }}
           protocol: ftp
-          # Hostinger FTP user u917400531.adminnew maps directly to /home/u917400531/domains/ali-express.tech/public_html
-          # Set secrets.FTP_SERVER_DIR to /home/u917400531/domains/ali-express.tech/public_html/ if using a root FTP account
+          # Hostinger FTP user u917400531.adminnew maps directly to /home/u917400531/domains/ali-express.live/public_html
+          # Set secrets.FTP_SERVER_DIR to /home/u917400531/domains/ali-express.live/public_html/ if using a root FTP account
           server-dir: ${{ secrets.FTP_SERVER_DIR || './' }}
           exclude: |
             **/.git*

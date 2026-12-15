@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Master Control Portal - Review Robot HQ</title>
+  <meta name="robots" content="noindex, nofollow">
   <link rel="stylesheet" href="admin.css?v=2.2">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ef4444'><circle cx='12' cy='12' r='10'/></svg>">
 </head>
@@ -582,55 +583,202 @@
           </div>
         </section>
 
-        <!-- 9. SYSTEM SETTINGS -->
+        <!-- 9. SYSTEM SETTINGS & FACTORY RESET CENTER -->
         <section id="sec-settings" class="admin-section" style="display: none;">
-          <div style="background: var(--admin-card); border: 1px solid var(--admin-card-border); border-radius: 12px; padding: 22px; max-width: 650px;">
-            <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 16px;">Platform Settings</h3>
-            <form id="form-admin-settings">
-              <div class="admin-form-group">
-                <label class="admin-form-label">Platform Title</label>
-                <input type="text" id="set-platform-title" class="admin-form-input">
-              </div>
-              <div class="admin-form-group">
-                <label class="admin-form-label">System TRC-20 Deposit Wallet Address (Shows on recharge page)</label>
-                <input type="text" id="set-deposit-addr" class="admin-form-input" style="font-family: monospace;">
-              </div>
-              <div class="admin-form-group">
-                <label class="admin-form-label">Default Daily Tasks</label>
-                <input type="number" id="set-daily-tasks" class="admin-form-input">
-              </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; align-items: start;">
+            <div style="background: var(--admin-card); border: 1px solid var(--admin-card-border); border-radius: 12px; padding: 22px;">
+              <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 16px;">Platform Settings</h3>
+              <form id="form-admin-settings">
                 <div class="admin-form-group">
-                  <label class="admin-form-label">Min Deposit (USDT)</label>
-                  <input type="number" id="set-min-dep" class="admin-form-input">
+                  <label class="admin-form-label">Platform Title</label>
+                  <input type="text" id="set-platform-title" class="admin-form-input">
                 </div>
                 <div class="admin-form-group">
-                  <label class="admin-form-label">Max Deposit (USDT)</label>
-                  <input type="number" id="set-max-dep" class="admin-form-input">
-                </div>
-              </div>
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                <div class="admin-form-group">
-                  <label class="admin-form-label">Min Withdrawal (USDT)</label>
-                  <input type="number" id="set-min-with" class="admin-form-input">
+                  <label class="admin-form-label">System TRC-20 Deposit Wallet Address (Shows on recharge page)</label>
+                  <input type="text" id="set-deposit-addr" class="admin-form-input" style="font-family: monospace;">
                 </div>
                 <div class="admin-form-group">
-                  <label class="admin-form-label">Max Withdrawal (USDT)</label>
-                  <input type="number" id="set-max-with" class="admin-form-input">
+                  <label class="admin-form-label">Default Daily Tasks</label>
+                  <input type="number" id="set-daily-tasks" class="admin-form-input">
                 </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                  <div class="admin-form-group">
+                    <label class="admin-form-label">Min Deposit (USDT)</label>
+                    <input type="number" id="set-min-dep" class="admin-form-input">
+                  </div>
+                  <div class="admin-form-group">
+                    <label class="admin-form-label">Max Deposit (USDT)</label>
+                    <input type="number" id="set-max-dep" class="admin-form-input">
+                  </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                  <div class="admin-form-group">
+                    <label class="admin-form-label">Min Withdrawal (USDT)</label>
+                    <input type="number" id="set-min-with" class="admin-form-input">
+                  </div>
+                  <div class="admin-form-group">
+                    <label class="admin-form-label">Max Withdrawal (USDT)</label>
+                    <input type="number" id="set-max-with" class="admin-form-input">
+                  </div>
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">Telegram Customer Service Link</label>
+                  <input type="text" id="set-tg-url" class="admin-form-input">
+                </div>
+                <div class="admin-form-group">
+                  <label class="admin-form-label">Hidden Admin Route Path (e.g. /secret-admin-portal-xyz)</label>
+                  <input type="text" id="set-admin-path" class="admin-form-input">
+                </div>
+                <button type="submit" class="btn-sm btn-primary-sm" style="height: 42px; padding: 0 24px; font-size: 14px; margin-top: 10px;">
+                  Save System Settings
+                </button>
+              </form>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 20px;">
+              <!-- SELECTIVE AREA RESET -->
+              <div id="card-selective-reset" style="background: var(--admin-card); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 12px; padding: 22px;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 10px; flex-wrap: wrap;">
+                  <div>
+                    <h3 style="font-size: 16px; font-weight: 700; color: #f59e0b; margin-bottom: 4px;">Selective Area Reset</h3>
+                    <p style="font-size: 12px; color: var(--admin-text-muted); margin: 0;">
+                      Choose specific tables or modules to reset back to a clean state without wiping the rest of the site.
+                    </p>
+                  </div>
+                </div>
+
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0;">
+                  <button type="button" id="btn-reset-select-ops" class="btn-sm btn-secondary-sm" style="font-size: 11px; padding: 5px 10px;">Select Operational Data</button>
+                  <button type="button" id="btn-reset-select-defaults" class="btn-sm btn-secondary-sm" style="font-size: 11px; padding: 5px 10px;">Select Catalog &amp; Settings</button>
+                  <button type="button" id="btn-reset-clear-selection" class="btn-sm btn-secondary-sm" style="font-size: 11px; padding: 5px 10px;">Clear Selection</button>
+                </div>
+
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px;">
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="orders" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Orders &amp; Task History</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Clears all orders &amp; resets task progress to 0</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="user_counters" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Task Counters &amp; Cycle Profit</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Resets completed tasks, cycle profit &amp; unclaimed team bonus</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="recharges" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Recharge Deposits &amp; Vouchers</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Clears deposit records &amp; uploaded proof images</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="withdrawals" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Withdrawals &amp; Frozen Funds</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Clears withdrawal requests &amp; resets frozen balances to 0</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="lucky_orders" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Lucky Order Triggers</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Removes all scheduled lucky order / minus triggers</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="vip_requests" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">VIP Upgrade Queue</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Clears all pending &amp; past VIP upgrade requests</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="user_vip_tiers" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">User VIP Tiers (to VIP 1)</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Resets all client users back to VIP 1 limits</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="invite_codes" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">VIP Promo &amp; Invite Codes</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Clears all generated admin invite &amp; promo codes</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="users" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #fca5a5;">All Client Users &amp; Data</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Deletes all client accounts &amp; their orders/finances</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="admins" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Sub-Admins &amp; Agents</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Removes created staff (keeps primary superadmin)</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="products" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Default Product Catalog</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Restores original factory product catalog</span>
+                    </span>
+                  </label>
+                  <label style="display: flex; align-items: flex-start; gap: 9px; padding: 10px; border-radius: 8px; border: 1px solid var(--admin-card-border); background: rgba(15, 23, 42, 0.45); cursor: pointer;">
+                    <input type="checkbox" class="reset-area-checkbox" value="settings" style="margin-top: 3px; accent-color: #f59e0b;">
+                    <span>
+                      <strong style="display: block; font-size: 13px; color: #f8fafc;">Default System &amp; VIP Settings</strong>
+                      <span style="font-size: 11px; color: #94a3b8;">Restores original wallet, limits, and VIP rules</span>
+                    </span>
+                  </label>
+                </div>
+
+                <div class="admin-form-group" style="margin-bottom: 12px;">
+                  <label class="admin-form-label">Superadmin Password Confirmation</label>
+                  <input type="password" id="reset-selective-password" class="admin-form-input" placeholder="Enter your superadmin password" autocomplete="current-password">
+                </div>
+                <button type="button" id="btn-reset-selective" class="btn-sm" style="background: #d97706; color: #fff; border: none; height: 40px; padding: 0 18px; font-weight: 600; cursor: pointer;">
+                  Reset Selected Areas
+                </button>
+                <div id="reset-selective-status" style="display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 12px;"></div>
               </div>
-              <div class="admin-form-group">
-                <label class="admin-form-label">Telegram Customer Service Link</label>
-                <input type="text" id="set-tg-url" class="admin-form-input">
+
+              <!-- MASTER FULL SITE & DATABASE RESET -->
+              <div id="card-full-reset" style="background: rgba(127, 29, 29, 0.16); border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 12px; padding: 22px;">
+                <h3 style="font-size: 16px; font-weight: 700; color: #f87171; margin-bottom: 6px;">Master Full Site &amp; Database Reset</h3>
+                <p style="font-size: 12px; color: #cbd5e1; line-height: 1.5; margin-bottom: 14px;">
+                  Restores the entire site, database tables, uploaded vouchers, product catalog, and system settings back to their original factory shape. Your primary superadmin login remains active so you are not locked out.
+                </p>
+
+                <label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #e2e8f0; margin-bottom: 14px; cursor: pointer;">
+                  <input type="checkbox" id="reset-full-subadmins" style="accent-color: #ef4444; width: 15px; height: 15px;">
+                  <span>Also remove created sub-admin / agent accounts (keeps primary superadmin login)</span>
+                </label>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+                  <div class="admin-form-group" style="margin-bottom: 0;">
+                    <label class="admin-form-label">Type RESET to confirm</label>
+                    <input type="text" id="reset-full-phrase" class="admin-form-input" placeholder="RESET" autocomplete="off">
+                  </div>
+                  <div class="admin-form-group" style="margin-bottom: 0;">
+                    <label class="admin-form-label">Superadmin Password</label>
+                    <input type="password" id="reset-full-password" class="admin-form-input" placeholder="Superadmin password" autocomplete="current-password">
+                  </div>
+                </div>
+
+                <button type="button" id="btn-reset-full" class="btn-sm btn-danger-sm" style="height: 42px; padding: 0 20px; font-size: 13px; font-weight: 700;">
+                  Master Reset Entire Site to Original Form
+                </button>
+                <div id="reset-full-status" style="display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 12px;"></div>
               </div>
-              <div class="admin-form-group">
-                <label class="admin-form-label">Hidden Admin Route Path (e.g. /secret-admin-portal-xyz)</label>
-                <input type="text" id="set-admin-path" class="admin-form-input">
-              </div>
-              <button type="submit" class="btn-sm btn-primary-sm" style="height: 42px; padding: 0 24px; font-size: 14px; margin-top: 10px;">
-                Save System Settings
-              </button>
-            </form>
+            </div>
           </div>
         </section>
 
@@ -905,6 +1053,21 @@
     </div>
   </div>
 
-  <script src="admin.js?v=2.5"></script>
+  <!-- 8. Confirm Reset Modal -->
+  <div class="admin-modal-overlay" id="modal-confirm-reset">
+    <div class="admin-modal-box" style="max-width: 480px;">
+      <div class="admin-modal-header">
+        <span id="confirm-reset-title" style="color: #f87171;">Confirm Database Reset</span>
+        <button onclick="closeModal('modal-confirm-reset')" style="background:none; border:none; color:#fff; font-size:18px; cursor:pointer;">✕</button>
+      </div>
+      <div id="confirm-reset-body" style="font-size: 13px; color: #e2e8f0; line-height: 1.55; margin-bottom: 16px;"></div>
+      <div class="admin-modal-footer">
+        <button type="button" class="btn-sm btn-secondary-sm" onclick="closeModal('modal-confirm-reset')">Cancel</button>
+        <button type="button" class="btn-sm btn-danger-sm" id="btn-execute-confirmed-reset">Confirm &amp; Execute Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="admin.js?v=2.6"></script>
 </body>
 </html>

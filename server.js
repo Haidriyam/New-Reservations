@@ -7,7 +7,7 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const QRCode = require('qrcode');
 
-const { db } = require('./database');
+const { db, DEFAULT_SYSTEM_SETTINGS, seedDefaultSettings, seedDefaultProducts } = require('./database');
 const { authMiddleware, JWT_SECRET } = require('./middleware/auth');
 const { adminAuthMiddleware, requireRole, ADMIN_JWT_SECRET } = require('./middleware/adminAuth');
 
@@ -217,6 +217,7 @@ app.get('/api/health', (req, res) => {
 app.get('/api/system/public-config', (req, res) => {
   res.json({
     success: true,
+    site_url: process.env.SITE_URL || 'https://ali-express.live',
     platform_name: getSetting('platform_name', 'Review Robot - xinmingzhi'),
     trc20_deposit_address: getSetting('trc20_deposit_address', 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s'),
     min_deposit: parseFloat(getSetting('min_deposit', '20')),
@@ -1938,6 +1939,245 @@ app.post('/api/admin/settings', adminAuthMiddleware, requireRole('superadmin'), 
   }
 
   res.json({ success: true, message: 'System settings updated successfully!' });
+});
+
+function clearUploadedProofs() {
+  try {
+    if (!fs.existsSync(uploadDir)) return 0;
+    let removed = 0;
+    for (const entry of fs.readdirSync(uploadDir)) {
+      if (entry.startsWith('.')) continue;
+      const fullPath = path.join(uploadDir, entry);
+      const stat = fs.statSync(fullPath);
+      if (stat.isFile()) {
+        fs.unlinkSync(fullPath);
+        removed++;
+      }
+    }
+    return removed;
+  } catch (err) {
+    console.error('Upload cleanup warning:', err.message);
+    return 0;
+  }
+}
+
+const VALID_RESET_AREAS = new Set([
+  'orders',
+  'user_counters',
+  'recharges',
+  'withdrawals',
+  'lucky_orders',
+  'vip_requests',
+  'user_vip_tiers',
+  'invite_codes',
+  'users',
+  'admins',
+  'products',
+  'settings'
+]);
+
+function resetSqliteSequences(tableNames) {
+  try {
+    const stmt = db.prepare('DELETE FROM sqlite_sequence WHERE name = ?');
+    for (const name of tableNames) {
+      stmt.run(name);
+    }
+  } catch (_) {}
+}
+
+// Superadmin Master & Selective Factory Reset
+app.post('/api/admin/reset', adminAuthMiddleware, requireRole('superadmin'), (req, res) => {
+  const {
+    mode = 'selective',
+    areas = [],
+    confirm_phrase = '',
+    confirm_password = '',
+    reset_subadmins = false
+  } = req.body || {};
+
+  if (!confirm_password || typeof confirm_password !== 'string') {
+    return res.status(400).json({ success: false, message: 'Superadmin password is required to authorize a reset.' });
+  }
+
+  const adminRow = db.prepare('SELECT id, username, password_hash FROM admins WHERE id = ?').get(req.admin.id);
+  if (!adminRow || !bcrypt.compareSync(confirm_password, adminRow.password_hash)) {
+    return res.status(403).json({ success: false, message: 'Invalid superadmin password. Reset aborted.' });
+  }
+
+  if (mode === 'full') {
+    if (String(confirm_phrase || '').trim().toUpperCase() !== 'RESET') {
+      return res.status(400).json({ success: false, message: 'Please type RESET to confirm a full site and database reset.' });
+    }
+
+    const summary = runTransaction(() => {
+      const items = [];
+      db.exec(`
+        DELETE FROM vip_upgrade_requests;
+        DELETE FROM lucky_order_triggers;
+        DELETE FROM orders;
+        DELETE FROM recharges;
+        DELETE FROM withdrawals;
+        DELETE FROM admin_invite_codes;
+        DELETE FROM users;
+      `);
+      items.push('Cleared all users, orders, recharges, withdrawals, lucky order triggers, VIP requests, and invite codes');
+
+      if (reset_subadmins) {
+        const admDel = db.prepare("DELETE FROM admins WHERE id != ? AND LOWER(username) != 'admin'").run(req.admin.id);
+        items.push(`Removed ${admDel.changes} created sub-admin/agent account(s) (primary superadmin kept)`);
+      }
+
+      seedDefaultProducts(true);
+      items.push('Restored original default product catalog');
+
+      seedDefaultSettings(true);
+      items.push('Restored original platform & VIP settings');
+
+      resetSqliteSequences([
+        'users',
+        'orders',
+        'lucky_order_triggers',
+        'recharges',
+        'withdrawals',
+        'admin_invite_codes',
+        'vip_upgrade_requests',
+        'products'
+      ]);
+
+      return items;
+    });
+
+    const removedFiles = clearUploadedProofs();
+    if (removedFiles > 0) {
+      summary.push(`Deleted ${removedFiles} uploaded deposit voucher image(s)`);
+    }
+
+    return res.json({
+      success: true,
+      mode: 'full',
+      message: 'Full site and database reset completed. Platform restored to original factory form.',
+      reset_summary: summary
+    });
+  }
+
+  if (mode !== 'selective') {
+    return res.status(400).json({ success: false, message: 'Invalid reset mode.' });
+  }
+
+  const requestedAreas = Array.isArray(areas)
+    ? [...new Set(areas.map(a => String(a || '').trim()).filter(a => VALID_RESET_AREAS.has(a)))]
+    : [];
+
+  if (requestedAreas.length === 0) {
+    return res.status(400).json({ success: false, message: 'Please select at least one area to reset.' });
+  }
+
+  const areaSet = new Set(requestedAreas);
+  const summary = runTransaction(() => {
+    const items = [];
+    const seqToReset = [];
+
+    if (areaSet.has('settings')) {
+      seedDefaultSettings(true);
+      items.push('Restored original platform & VIP system settings');
+    }
+
+    if (areaSet.has('products')) {
+      seedDefaultProducts(true);
+      seqToReset.push('products');
+      items.push('Restored original default product catalog');
+    }
+
+    if (areaSet.has('admins')) {
+      const admDel = db.prepare("DELETE FROM admins WHERE id != ? AND LOWER(username) != 'admin'").run(req.admin.id);
+      db.prepare('UPDATE users SET assigned_admin_id = NULL, assigned_admin_username = NULL WHERE assigned_admin_id IS NOT NULL AND assigned_admin_id NOT IN (SELECT id FROM admins)').run();
+      items.push(`Removed ${admDel.changes} sub-admin/agent account(s) (primary superadmin preserved)`);
+    }
+
+    if (areaSet.has('users')) {
+      db.exec(`
+        DELETE FROM vip_upgrade_requests;
+        DELETE FROM lucky_order_triggers;
+        DELETE FROM orders;
+        DELETE FROM recharges;
+        DELETE FROM withdrawals;
+        DELETE FROM users;
+      `);
+      seqToReset.push('users', 'orders', 'lucky_order_triggers', 'recharges', 'withdrawals', 'vip_upgrade_requests');
+      items.push('Deleted all client users and their linked orders, deposits, withdrawals, and requests');
+    } else {
+      if (areaSet.has('orders')) {
+        db.exec('DELETE FROM orders;');
+        db.exec('UPDATE users SET completed_tasks = 0, cycle_profit = 0.00;');
+        seqToReset.push('orders');
+        items.push('Cleared all orders & reset user daily task progress');
+      }
+
+      if (areaSet.has('user_counters')) {
+        db.exec('UPDATE users SET completed_tasks = 0, cycle_profit = 0.00, team_commission_unclaimed = 0.00;');
+        items.push('Reset all users daily task counts, cycle profits, and unclaimed team commissions');
+      }
+
+      if (areaSet.has('recharges')) {
+        db.exec('DELETE FROM recharges;');
+        seqToReset.push('recharges');
+        items.push('Cleared all recharge deposit records');
+      }
+
+      if (areaSet.has('withdrawals')) {
+        db.exec('DELETE FROM withdrawals;');
+        db.exec('UPDATE users SET frozen_balance = 0.00;');
+        seqToReset.push('withdrawals');
+        items.push('Cleared all withdrawal records & reset frozen balances');
+      }
+
+      if (areaSet.has('lucky_orders')) {
+        db.exec('DELETE FROM lucky_order_triggers;');
+        seqToReset.push('lucky_order_triggers');
+        items.push('Cleared all lucky order / minus triggers');
+      }
+
+      if (areaSet.has('vip_requests')) {
+        db.exec('DELETE FROM vip_upgrade_requests;');
+        seqToReset.push('vip_upgrade_requests');
+        items.push('Cleared all VIP upgrade requests');
+      }
+
+      if (areaSet.has('user_vip_tiers')) {
+        const defTasks = parseInt(getSetting('default_daily_tasks', DEFAULT_SYSTEM_SETTINGS.default_daily_tasks), 10) || 60;
+        const defMaxProfit = parseFloat(getSetting('default_max_profit', DEFAULT_SYSTEM_SETTINGS.default_max_profit)) || 10.00;
+        db.prepare('UPDATE users SET vip_level = 1, max_daily_tasks = ?, max_profit = ?').run(defTasks, defMaxProfit);
+        items.push(`Reset all users back to VIP 1 (${defTasks} daily tasks, $${defMaxProfit.toFixed(2)} max profit)`);
+      }
+    }
+
+    if (areaSet.has('invite_codes')) {
+      db.exec('DELETE FROM admin_invite_codes;');
+      seqToReset.push('admin_invite_codes');
+      items.push('Cleared all admin invite & VIP promo codes');
+    }
+
+    if (seqToReset.length > 0) {
+      resetSqliteSequences([...new Set(seqToReset)]);
+    }
+
+    return items;
+  });
+
+  if (areaSet.has('recharges') || areaSet.has('users')) {
+    const removedFiles = clearUploadedProofs();
+    if (removedFiles > 0) {
+      summary.push(`Deleted ${removedFiles} uploaded deposit voucher image(s)`);
+    }
+  }
+
+  return res.json({
+    success: true,
+    mode: 'selective',
+    areas: requestedAreas,
+    message: `Successfully reset ${requestedAreas.length} selected area(s).`,
+    reset_summary: summary
+  });
 });
 
 // Dynamic Admin Secret Route Handling

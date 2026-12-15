@@ -207,38 +207,72 @@ try {
     $db->exec("ALTER TABLE lucky_order_triggers ADD COLUMN product_image TEXT DEFAULT '';");
 } catch (Exception $e) {}
 
-// Seed Defaults Settings
-$defaults = [
-    'platform_name' => 'Review Robot - xinmingzhi',
-    'trc20_deposit_address' => 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s',
-    'min_deposit' => '20',
-    'max_deposit' => '100000',
-    'min_withdraw' => '30',
-    'max_withdraw' => '50000',
-    'default_commission_rate' => '0.006',
-    'default_daily_tasks' => '60',
-    'default_max_profit' => '10.00',
-    'customer_service_url' => 'https://t.me/review_robot_support',
-    'admin_secret_path' => '/secret-admin-portal-xyz',
-    'referral_commission_l1' => '0.16',
-    'referral_commission_l2' => '0.08',
-    'referral_commission_l3' => '0.04',
-    'vip2_min_balance' => '500',
-    'vip2_min_orders' => '60',
-    'vip2_min_referrals' => '2',
-    'vip2_daily_tasks' => '70',
-    'vip2_commission_rate' => '0.008',
-    'vip2_max_profit' => '20.00',
-    'vip2_require_approval' => '1'
-];
-$stmtCheckSetting = $db->prepare("SELECT value FROM system_settings WHERE key = ?");
-$stmtInsertSetting = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)");
-foreach ($defaults as $k => $v) {
-    $stmtCheckSetting->execute([$k]);
-    if (!$stmtCheckSetting->fetch()) {
-        $stmtInsertSetting->execute([$k, $v]);
+// Default Settings & Seeding Helpers
+function getDefaultSystemSettings() {
+    return [
+        'platform_name' => 'Review Robot - xinmingzhi',
+        'trc20_deposit_address' => 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s',
+        'min_deposit' => '20',
+        'max_deposit' => '100000',
+        'min_withdraw' => '30',
+        'max_withdraw' => '50000',
+        'default_commission_rate' => '0.006',
+        'default_daily_tasks' => '60',
+        'default_max_profit' => '10.00',
+        'customer_service_url' => 'https://t.me/review_robot_support',
+        'customer_service_whatsapp' => '+1 (555) 789-2026',
+        'admin_secret_path' => '/secret-admin-portal-xyz',
+        'referral_commission_l1' => '0.16',
+        'referral_commission_l2' => '0.08',
+        'referral_commission_l3' => '0.04',
+        'vip2_min_balance' => '500',
+        'vip2_min_orders' => '60',
+        'vip2_min_referrals' => '2',
+        'vip2_daily_tasks' => '70',
+        'vip2_commission_rate' => '0.008',
+        'vip2_max_profit' => '20.00',
+        'vip2_require_approval' => '1',
+        'vip3_daily_tasks' => '80',
+        'vip3_commission_rate' => '0.010',
+        'vip3_max_profit' => '35.00',
+        'vip3_min_balance' => '1500',
+        'vip3_min_orders' => '140',
+        'vip3_min_referrals' => '5',
+        'vip4_daily_tasks' => '90',
+        'vip4_commission_rate' => '0.012',
+        'vip4_max_profit' => '60.00',
+        'vip4_min_balance' => '3000',
+        'vip4_min_orders' => '230',
+        'vip4_min_referrals' => '10',
+        'vip5_daily_tasks' => '100',
+        'vip5_commission_rate' => '0.015',
+        'vip5_max_profit' => '100.00',
+        'vip5_min_balance' => '5000',
+        'vip5_min_orders' => '330',
+        'vip5_min_referrals' => '15',
+        'announcement' => 'Welcome to Review Robot platform! Complete daily product reviews to earn high USDT commissions.'
+    ];
+}
+
+function seedDefaultSettings($db, $overwrite = false) {
+    if ($overwrite) {
+        $db->exec("DELETE FROM system_settings");
+    }
+    $stmtCheckSetting = $db->prepare("SELECT value FROM system_settings WHERE key = ?");
+    $stmtInsertSetting = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)");
+    foreach (getDefaultSystemSettings() as $k => $v) {
+        if ($overwrite) {
+            $stmtInsertSetting->execute([$k, $v]);
+        } else {
+            $stmtCheckSetting->execute([$k]);
+            if (!$stmtCheckSetting->fetch()) {
+                $stmtInsertSetting->execute([$k, $v]);
+            }
+        }
     }
 }
+
+seedDefaultSettings($db, false);
 
 // Bootstrap initial superadmin ONLY when admins table is empty (never overwrite existing passwords)
 $now = date('Y-m-d H:i:s');
@@ -252,10 +286,8 @@ if ($adminCount == 0) {
 // Ensure previously auto-seeded demo account is removed in production
 $db->prepare("DELETE FROM users WHERE username = 'demo_user' AND invite_code = 'VIP6688'")->execute();
 
-// Seed Latest Products (Ensures at least 70+ high-end tech & premium products in catalog)
-$prodCount = $db->query("SELECT COUNT(*) FROM products")->fetchColumn();
-if ($prodCount < 75) {
-    $products = [
+function getDefaultProducts() {
+    return [
         // 1. Smartphones & Foldables
         ['Apple iPhone 16 Pro Max 1TB Desert Titanium', 1599.00, 0.006, 'https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=300', 'Smartphones'],
         ['Apple iPhone 16 Pro 512GB Natural Titanium', 1299.00, 0.006, 'https://images.unsplash.com/photo-1592750475338-74b7b21085ab?w=300', 'Smartphones'],
@@ -356,15 +388,32 @@ if ($prodCount < 75) {
         ['Segway SuperScooter GT2 High-Performance Dual-Motor Electric Scooter', 2999.99, 0.006, 'https://images.unsplash.com/photo-1558317374-067fb5f30001?w=300', 'Smart Mobility'],
         ['Logitech MX Master 3S Wireless Performance Ergonomic Mouse', 99.99, 0.006, 'https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?w=300', 'Accessories']
     ];
+}
 
+function seedDefaultProducts($db, $reset = false) {
+    if ($reset) {
+        $db->exec("DELETE FROM products");
+        try {
+            $db->prepare("DELETE FROM sqlite_sequence WHERE name = 'products'")->execute();
+        } catch (Exception $e) {}
+    }
     $checkProd = $db->prepare("SELECT id FROM products WHERE name = ?");
     $insertProduct = $db->prepare("INSERT INTO products (name, price, commission_rate, image_url, category) VALUES (?, ?, ?, ?, ?)");
-    foreach ($products as $p) {
-        $checkProd->execute([$p[0]]);
-        if (!$checkProd->fetch()) {
+    foreach (getDefaultProducts() as $p) {
+        if ($reset) {
             $insertProduct->execute($p);
+        } else {
+            $checkProd->execute([$p[0]]);
+            if (!$checkProd->fetch()) {
+                $insertProduct->execute($p);
+            }
         }
     }
+}
+
+$prodCount = $db->query("SELECT COUNT(*) FROM products")->fetchColumn();
+if ($prodCount < 75) {
+    seedDefaultProducts($db, false);
 }
 
 // --------------------------------------------------------------------
@@ -626,6 +675,7 @@ try {
         }
         echo json_encode([
             'success' => true,
+            'site_url' => getenv('SITE_URL') ?: 'https://ali-express.live',
             'platform_name' => $settings['platform_name'] ?? 'Review Robot',
             'trc20_deposit_address' => $settings['trc20_deposit_address'] ?? 'TReaAUXRkicHL95Sangr5Bus3Fje7iq48s',
             'min_deposit' => floatval($settings['min_deposit'] ?? 20),
@@ -2743,6 +2793,237 @@ try {
             $stmt->execute([$k, strval($v)]);
         }
         echo json_encode(['success' => true, 'message' => 'Platform settings saved!']);
+        exit;
+    }
+
+    // Superadmin Master & Selective Factory Reset
+    if ($method === 'POST' && $route === '/admin/reset') {
+        $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin']);
+        $body = getJsonInput();
+        $mode = $body['mode'] ?? 'selective';
+        $areas = is_array($body['areas'] ?? null) ? $body['areas'] : [];
+        $confirmPhrase = strtoupper(trim(strval($body['confirm_phrase'] ?? '')));
+        $confirmPassword = strval($body['confirm_password'] ?? '');
+        $resetSubadmins = !empty($body['reset_subadmins']);
+
+        if ($confirmPassword === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Superadmin password is required to authorize a reset.']);
+            exit;
+        }
+
+        if (!password_verify($confirmPassword, $admin['password_hash'])) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Invalid superadmin password. Reset aborted.']);
+            exit;
+        }
+
+        $clearUploadsFn = function() {
+            $uploadDir = __DIR__ . '/public/uploads';
+            if (!is_dir($uploadDir)) return 0;
+            $removed = 0;
+            $entries = @scandir($uploadDir);
+            if (!is_array($entries)) return 0;
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..' || substr($entry, 0, 1) === '.') continue;
+                $path = $uploadDir . '/' . $entry;
+                if (is_file($path) && @unlink($path)) {
+                    $removed++;
+                }
+            }
+            return $removed;
+        };
+
+        $resetSeqFn = function($tables) use ($db) {
+            try {
+                $stmt = $db->prepare("DELETE FROM sqlite_sequence WHERE name = ?");
+                foreach ($tables as $t) {
+                    $stmt->execute([$t]);
+                }
+            } catch (Exception $e) {}
+        };
+
+        if ($mode === 'full') {
+            if ($confirmPhrase !== 'RESET') {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Please type RESET to confirm a full site and database reset.']);
+                exit;
+            }
+
+            $summary = runTransaction($db, function() use ($db, $admin, $resetSubadmins, $resetSeqFn) {
+                $items = [];
+                $db->exec("
+                    DELETE FROM vip_upgrade_requests;
+                    DELETE FROM lucky_order_triggers;
+                    DELETE FROM orders;
+                    DELETE FROM recharges;
+                    DELETE FROM withdrawals;
+                    DELETE FROM admin_invite_codes;
+                    DELETE FROM users;
+                ");
+                $items[] = 'Cleared all users, orders, recharges, withdrawals, lucky order triggers, VIP requests, and invite codes';
+
+                if ($resetSubadmins) {
+                    $stmtDel = $db->prepare("DELETE FROM admins WHERE id != ? AND LOWER(username) != 'admin'");
+                    $stmtDel->execute([$admin['id']]);
+                    $items[] = 'Removed ' . $stmtDel->rowCount() . ' created sub-admin/agent account(s) (primary superadmin kept)';
+                }
+
+                seedDefaultProducts($db, true);
+                $items[] = 'Restored original default product catalog';
+
+                seedDefaultSettings($db, true);
+                $items[] = 'Restored original platform & VIP settings';
+
+                $resetSeqFn(['users', 'orders', 'lucky_order_triggers', 'recharges', 'withdrawals', 'admin_invite_codes', 'vip_upgrade_requests', 'products']);
+                return $items;
+            });
+
+            $removedFiles = $clearUploadsFn();
+            if ($removedFiles > 0) {
+                $summary[] = "Deleted {$removedFiles} uploaded deposit voucher image(s)";
+            }
+
+            echo json_encode([
+                'success' => true,
+                'mode' => 'full',
+                'message' => 'Full site and database reset completed. Platform restored to original factory form.',
+                'reset_summary' => $summary
+            ]);
+            exit;
+        }
+
+        if ($mode !== 'selective') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invalid reset mode.']);
+            exit;
+        }
+
+        $validAreasList = [
+            'orders', 'user_counters', 'recharges', 'withdrawals',
+            'lucky_orders', 'vip_requests', 'user_vip_tiers', 'invite_codes',
+            'users', 'admins', 'products', 'settings'
+        ];
+        $requestedAreas = array_values(array_unique(array_filter(array_map(function($a) {
+            return trim(strval($a));
+        }, $areas), function($a) use ($validAreasList) {
+            return in_array($a, $validAreasList, true);
+        })));
+
+        if (count($requestedAreas) === 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Please select at least one area to reset.']);
+            exit;
+        }
+
+        $areaMap = array_flip($requestedAreas);
+        $summary = runTransaction($db, function() use ($db, $admin, $areaMap, $resetSeqFn) {
+            $items = [];
+            $seqToReset = [];
+            $defaultCfg = getDefaultSystemSettings();
+
+            if (isset($areaMap['settings'])) {
+                seedDefaultSettings($db, true);
+                $items[] = 'Restored original platform & VIP system settings';
+            }
+
+            if (isset($areaMap['products'])) {
+                seedDefaultProducts($db, true);
+                $seqToReset[] = 'products';
+                $items[] = 'Restored original default product catalog';
+            }
+
+            if (isset($areaMap['admins'])) {
+                $stmtDel = $db->prepare("DELETE FROM admins WHERE id != ? AND LOWER(username) != 'admin'");
+                $stmtDel->execute([$admin['id']]);
+                $db->exec("UPDATE users SET assigned_admin_id = NULL, assigned_admin_username = NULL WHERE assigned_admin_id IS NOT NULL AND assigned_admin_id NOT IN (SELECT id FROM admins)");
+                $items[] = 'Removed ' . $stmtDel->rowCount() . ' sub-admin/agent account(s) (primary superadmin preserved)';
+            }
+
+            if (isset($areaMap['users'])) {
+                $db->exec("
+                    DELETE FROM vip_upgrade_requests;
+                    DELETE FROM lucky_order_triggers;
+                    DELETE FROM orders;
+                    DELETE FROM recharges;
+                    DELETE FROM withdrawals;
+                    DELETE FROM users;
+                ");
+                array_push($seqToReset, 'users', 'orders', 'lucky_order_triggers', 'recharges', 'withdrawals', 'vip_upgrade_requests');
+                $items[] = 'Deleted all client users and their linked orders, deposits, withdrawals, and requests';
+            } else {
+                if (isset($areaMap['orders'])) {
+                    $db->exec("DELETE FROM orders");
+                    $db->exec("UPDATE users SET completed_tasks = 0, cycle_profit = 0.00");
+                    $seqToReset[] = 'orders';
+                    $items[] = 'Cleared all orders & reset user daily task progress';
+                }
+
+                if (isset($areaMap['user_counters'])) {
+                    $db->exec("UPDATE users SET completed_tasks = 0, cycle_profit = 0.00, team_commission_unclaimed = 0.00");
+                    $items[] = 'Reset all users daily task counts, cycle profits, and unclaimed team commissions';
+                }
+
+                if (isset($areaMap['recharges'])) {
+                    $db->exec("DELETE FROM recharges");
+                    $seqToReset[] = 'recharges';
+                    $items[] = 'Cleared all recharge deposit records';
+                }
+
+                if (isset($areaMap['withdrawals'])) {
+                    $db->exec("DELETE FROM withdrawals");
+                    $db->exec("UPDATE users SET frozen_balance = 0.00");
+                    $seqToReset[] = 'withdrawals';
+                    $items[] = 'Cleared all withdrawal records & reset frozen balances';
+                }
+
+                if (isset($areaMap['lucky_orders'])) {
+                    $db->exec("DELETE FROM lucky_order_triggers");
+                    $seqToReset[] = 'lucky_order_triggers';
+                    $items[] = 'Cleared all lucky order / minus triggers';
+                }
+
+                if (isset($areaMap['vip_requests'])) {
+                    $db->exec("DELETE FROM vip_upgrade_requests");
+                    $seqToReset[] = 'vip_upgrade_requests';
+                    $items[] = 'Cleared all VIP upgrade requests';
+                }
+
+                if (isset($areaMap['user_vip_tiers'])) {
+                    $defTasks = intval(getSettingVal($db, 'default_daily_tasks', $defaultCfg['default_daily_tasks'])) ?: 60;
+                    $defMaxProfit = floatval(getSettingVal($db, 'default_max_profit', $defaultCfg['default_max_profit'])) ?: 10.00;
+                    $db->prepare("UPDATE users SET vip_level = 1, max_daily_tasks = ?, max_profit = ?")->execute([$defTasks, $defMaxProfit]);
+                    $items[] = "Reset all users back to VIP 1 ({$defTasks} daily tasks, \${$defMaxProfit} max profit)";
+                }
+            }
+
+            if (isset($areaMap['invite_codes'])) {
+                $db->exec("DELETE FROM admin_invite_codes");
+                $seqToReset[] = 'admin_invite_codes';
+                $items[] = 'Cleared all admin invite & VIP promo codes';
+            }
+
+            if (count($seqToReset) > 0) {
+                $resetSeqFn(array_values(array_unique($seqToReset)));
+            }
+
+            return $items;
+        });
+
+        if (isset($areaMap['recharges']) || isset($areaMap['users'])) {
+            $removedFiles = $clearUploadsFn();
+            if ($removedFiles > 0) {
+                $summary[] = "Deleted {$removedFiles} uploaded deposit voucher image(s)";
+            }
+        }
+
+        echo json_encode([
+            'success' => true,
+            'mode' => 'selective',
+            'areas' => $requestedAreas,
+            'message' => 'Successfully reset ' . count($requestedAreas) . ' selected area(s).',
+            'reset_summary' => $summary
+        ]);
         exit;
     }
 

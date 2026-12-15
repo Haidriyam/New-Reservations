@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /secret-admin-portal-xyz
+Disallow: /admin
+Disallow: /admin-portal
+
+Sitemap: https://ali-express.live/sitemap.xml

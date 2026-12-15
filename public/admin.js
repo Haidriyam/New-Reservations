@@ -1198,6 +1198,164 @@ document.getElementById('form-admin-settings').addEventListener('submit', async 
   }
 });
 
+// Reset Center Handlers (Superadmin Only)
+function showResetStatus(elId, isSuccess, title, items = []) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  el.style.display = 'block';
+  el.style.background = isSuccess ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.16)';
+  el.style.border = isSuccess ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(239, 68, 68, 0.45)';
+  el.style.color = isSuccess ? '#6ee7b7' : '#fca5a5';
+  const listHtml = Array.isArray(items) && items.length > 0
+    ? `<ul style="margin: 6px 0 0 18px; padding: 0;">${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
+    : '';
+  el.innerHTML = `<strong>${escapeHtml(title)}</strong>${listHtml}`;
+}
+
+function getSelectedResetAreas() {
+  return Array.from(document.querySelectorAll('.reset-area-checkbox:checked')).map(cb => cb.value);
+}
+
+function setResetAreaCheckboxes(areaNames) {
+  const targetSet = new Set(areaNames);
+  document.querySelectorAll('.reset-area-checkbox').forEach(cb => {
+    cb.checked = targetSet.has(cb.value);
+  });
+}
+
+document.getElementById('btn-reset-select-ops')?.addEventListener('click', () => {
+  setResetAreaCheckboxes(['orders', 'user_counters', 'recharges', 'withdrawals', 'lucky_orders', 'vip_requests', 'invite_codes']);
+});
+
+document.getElementById('btn-reset-select-defaults')?.addEventListener('click', () => {
+  setResetAreaCheckboxes(['products', 'settings']);
+});
+
+document.getElementById('btn-reset-clear-selection')?.addEventListener('click', () => {
+  setResetAreaCheckboxes([]);
+});
+
+let pendingResetAction = null;
+
+function openResetConfirmModal(title, htmlBody, onConfirm) {
+  const titleEl = document.getElementById('confirm-reset-title');
+  const bodyEl = document.getElementById('confirm-reset-body');
+  if (titleEl) titleEl.textContent = title;
+  if (bodyEl) bodyEl.innerHTML = htmlBody;
+  pendingResetAction = onConfirm;
+  document.getElementById('modal-confirm-reset')?.classList.add('active');
+}
+
+document.getElementById('btn-execute-confirmed-reset')?.addEventListener('click', async () => {
+  const fn = pendingResetAction;
+  pendingResetAction = null;
+  closeModal('modal-confirm-reset');
+  if (typeof fn === 'function') {
+    await fn();
+  }
+});
+
+document.getElementById('btn-reset-selective')?.addEventListener('click', () => {
+  const areas = getSelectedResetAreas();
+  const password = document.getElementById('reset-selective-password')?.value || '';
+  if (areas.length === 0) {
+    showResetStatus('reset-selective-status', false, 'Select at least one area to reset.');
+    return;
+  }
+  if (!password) {
+    showResetStatus('reset-selective-status', false, 'Enter your superadmin password to confirm.');
+    return;
+  }
+
+  const areaLabels = Array.from(document.querySelectorAll('.reset-area-checkbox:checked'))
+    .map(cb => cb.parentElement?.querySelector('strong')?.textContent || cb.value);
+
+  openResetConfirmModal(
+    'Confirm Selective Area Reset',
+    `<p style="margin:0 0 8px 0;">You are about to reset <strong>${areas.length}</strong> selected area(s). This action cannot be undone:</p>
+     <ul style="margin:0 0 10px 18px; padding:0; color:#fcd34d;">${areaLabels.map(lbl => `<li>${escapeHtml(lbl)}</li>`).join('')}</ul>`,
+    async () => {
+      const btn = document.getElementById('btn-reset-selective');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Resetting Selected Areas...';
+      }
+      const data = await adminApi('/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'selective',
+          areas,
+          confirm_password: password
+        })
+      });
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Reset Selected Areas';
+      }
+      if (data.success) {
+        document.getElementById('reset-selective-password').value = '';
+        setResetAreaCheckboxes([]);
+        showResetStatus('reset-selective-status', true, data.message || 'Selective reset completed.', data.reset_summary || []);
+        loadSettingsForm();
+        loadDashboardStats();
+      } else {
+        showResetStatus('reset-selective-status', false, data.message || 'Selective reset failed.');
+      }
+    }
+  );
+});
+
+document.getElementById('btn-reset-full')?.addEventListener('click', () => {
+  const phrase = (document.getElementById('reset-full-phrase')?.value || '').trim();
+  const password = document.getElementById('reset-full-password')?.value || '';
+  const resetSubadmins = Boolean(document.getElementById('reset-full-subadmins')?.checked);
+
+  if (phrase.toUpperCase() !== 'RESET') {
+    showResetStatus('reset-full-status', false, 'Please type RESET in the confirmation box.');
+    return;
+  }
+  if (!password) {
+    showResetStatus('reset-full-status', false, 'Enter your superadmin password to authorize full factory reset.');
+    return;
+  }
+
+  openResetConfirmModal(
+    'Confirm Master Full Site & Database Reset',
+    `<p style="margin:0 0 8px 0; color:#fca5a5;"><strong>Warning:</strong> This will wipe all client users, orders, deposits, withdrawals, lucky orders, VIP upgrade requests, promo codes, and uploaded receipts, and restore original default products and settings.</p>
+     <p style="margin:0; font-size:12px; color:#cbd5e1;">${resetSubadmins ? 'Created sub-admin/agent accounts will also be removed.' : 'Existing sub-admin/agent accounts will be kept.'} Your primary superadmin login stays active.</p>`,
+    async () => {
+      const btn = document.getElementById('btn-reset-full');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Resetting Entire Site...';
+      }
+      const data = await adminApi('/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'full',
+          confirm_phrase: phrase,
+          confirm_password: password,
+          reset_subadmins: resetSubadmins
+        })
+      });
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Master Reset Entire Site to Original Form';
+      }
+      if (data.success) {
+        document.getElementById('reset-full-phrase').value = '';
+        document.getElementById('reset-full-password').value = '';
+        document.getElementById('reset-full-subadmins').checked = false;
+        showResetStatus('reset-full-status', true, data.message || 'Full site reset completed.', data.reset_summary || []);
+        loadSettingsForm();
+        loadDashboardStats();
+      } else {
+        showResetStatus('reset-full-status', false, data.message || 'Master full reset failed.');
+      }
+    }
+  );
+});
+
 // Initialization
 if (adminState.token) {
   showAdminDashboard();
