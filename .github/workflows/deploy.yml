@@ -16,10 +16,25 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: 🌐 Resolve FTP Host
+        id: resolve-ftp
+        env:
+          CFG_SERVER: ${{ secrets.FTP_SERVER }}
+        run: |
+          HOST="${CFG_SERVER:-ftp.ali-express.live}"
+          if node -e "require('dns').lookup(process.argv[1], e => process.exit(e ? 1 : 0))" "$HOST" 2>/dev/null; then
+            echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          elif [ "$HOST" = "ftp.ali-express.live" ]; then
+            echo "DNS lookup failed for $HOST; falling back to Hostinger IP 145.79.210.90"
+            echo "host=145.79.210.90" >> "$GITHUB_OUTPUT"
+          else
+            echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 📂 Sync Files to Hosting Server
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.FTP_SERVER || 'ftp.ali-express.live' }}
+          server: ${{ steps.resolve-ftp.outputs.host }}
           username: ${{ secrets.FTP_USERNAME || 'u917400531.adminnew' }}
           password: ${{ secrets.FTP_PASSWORD }}
           port: ${{ secrets.FTP_PORT || 21 }}

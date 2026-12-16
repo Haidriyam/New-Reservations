@@ -17,8 +17,7 @@ local.properties
 .env
 debug.keystore
 node_modules/
-database.sqlite
-database.sqlite-journal
+database.sqlite*
 platform.db
 platform.db*
 New-Reservations-Project.zip
