@@ -57,5 +57,5 @@ jobs:
             'set ftp:ssl-force true' \
             'set ftp:ssl-protect-data true' \
             'set ftp:passive-mode true' \
-            'set ftp:use-epsv false' > "$HOME/.lftp/rc"
+            'set ftp:prefer-epsv false' > "$HOME/.lftp/rc"
           LFTP_PASSWORD="$FTP_PASS" lftp --env-password -u "$FTP_USER" -p "$FTP_PORT" "ftp://$FTP_HOST" -e "mirror -R --no-perms --no-umask --parallel=2 --verbose --exclude-glob .git/ --exclude-glob .gitignore --exclude-glob .github/ --exclude-glob node_modules/ --exclude-glob .env --exclude-glob '*.sqlite*' --exclude-glob 'platform.db*' --exclude-glob uploads/ --exclude-glob public/uploads/ --exclude-glob '*.zip' --exclude-glob '*.py' --exclude-glob New-Reservations-Export/ . \"$FTP_DIR\"; bye"
