@@ -19,12 +19,21 @@ DirectoryIndex public/index.html index.html index.php
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
 
+<FilesMatch "^api\.php$">
+  <IfModule mod_headers.c>
+    Header always set Cache-Control "no-store, no-cache, must-revalidate, private"
+    Header always set Pragma "no-cache"
+    Header always set Expires "0"
+    Header always set X-LiteSpeed-Cache-Control "no-cache"
+  </IfModule>
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
 
-  # Pass Authorization Bearer header to PHP under FastCGI / LSAPI / Apache
-  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  # Pass Authorization & X-Auth-Token headers to PHP under FastCGI / LSAPI / Apache / VPN proxies
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization},E=HTTP_X_AUTH_TOKEN:%{HTTP:X-Auth-Token}]
 
   # Block direct access to middleware or hidden directories
   RewriteRule ^(\.git|middleware|node_modules)(/.*)?$ - [F,L]

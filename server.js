@@ -13,13 +13,21 @@ const { adminAuthMiddleware, requireRole, ADMIN_JWT_SECRET } = require('./middle
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-app.set('trust proxy', 1);
+app.set('trust proxy', true);
 
-// Production security headers
+// Production security & VPN/proxy compatibility headers
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('X-LiteSpeed-Cache-Control', 'no-cache');
   next();
 });
 
@@ -51,7 +59,12 @@ const upload = multer({
   }
 });
 
-app.use(cors());
+app.use(cors({
+  origin: true,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Auth-Token', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma']
+}));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
@@ -186,8 +199,11 @@ function canAdminAccessUser(admin, targetUser) {
   if (!admin || !targetUser) return false;
   if (admin.role === 'superadmin' || admin.role === 'finance') return true;
   const uname = (admin.username || '').toLowerCase();
-  if (targetUser.assigned_admin_id && Number(targetUser.assigned_admin_id) === Number(admin.id)) return true;
-  if (targetUser.assigned_admin_username && targetUser.assigned_admin_username.toLowerCase() === uname) return true;
+  if (targetUser.assigned_admin_id || targetUser.assigned_admin_username) {
+    if (targetUser.assigned_admin_id && Number(targetUser.assigned_admin_id) === Number(admin.id)) return true;
+    if (targetUser.assigned_admin_username && targetUser.assigned_admin_username.toLowerCase() === uname) return true;
+    return false;
+  }
   if (targetUser.created_by_admin && targetUser.created_by_admin.toLowerCase() === uname) return true;
   if (targetUser.invited_by && targetUser.invited_by.toLowerCase() === uname) return true;
   return false;
@@ -275,12 +291,27 @@ app.post('/api/auth/register', (req, res) => {
       }
 
       let validInviterCode = null;
-      let startingBalance = 200.00;
+      const defaultSignupBonusRaw = parseFloat(getSetting('default_signup_bonus', '0'));
+      let startingBalance = Number.isFinite(defaultSignupBonusRaw) ? defaultSignupBonusRaw : 0.00;
       let startingVip = 1;
+      let assignedAdminId = null;
+      let assignedAdminUsername = null;
+      let createdByAdmin = null;
 
-      const inviter = db.prepare('SELECT id, invite_code, username FROM users WHERE invite_code = ?').get(trimmedCode);
+      const inviter = db.prepare('SELECT id, invite_code, username, invited_by, assigned_admin_id, assigned_admin_username, created_by_admin FROM users WHERE invite_code = ?').get(trimmedCode);
       if (inviter) {
         validInviterCode = inviter.invite_code;
+        assignedAdminId = inviter.assigned_admin_id || null;
+        assignedAdminUsername = inviter.assigned_admin_username || null;
+        createdByAdmin = inviter.created_by_admin || inviter.assigned_admin_username || null;
+        if (!assignedAdminId && !assignedAdminUsername && !createdByAdmin && inviter.invited_by) {
+          const invAdmin = db.prepare('SELECT id, username FROM admins WHERE LOWER(username) = LOWER(?)').get(inviter.invited_by);
+          if (invAdmin) {
+            assignedAdminId = invAdmin.id;
+            assignedAdminUsername = invAdmin.username;
+            createdByAdmin = invAdmin.username;
+          }
+        }
       } else {
         const adminCode = db.prepare("SELECT * FROM admin_invite_codes WHERE code = ? AND status = 'active'").get(trimmedCode);
         if (!adminCode) {
@@ -289,9 +320,22 @@ app.post('/api/auth/register', (req, res) => {
             message: 'Invalid invitation code. Please check your referral code or enter a valid VIP invite code.'
           };
         }
-        validInviterCode = 'admin';
-        startingBalance = adminCode.bonus_balance || 200.00;
-        startingVip = adminCode.vip_level || 1;
+        if (adminCode.max_uses > 0 && adminCode.used_count >= adminCode.max_uses) {
+          return {
+            errorStatus: 400,
+            message: 'This VIP promo code has reached its maximum usage limit.'
+          };
+        }
+        const creatorUsername = (adminCode.created_by || 'admin').trim();
+        const creatorAdmin = db.prepare('SELECT id, username FROM admins WHERE LOWER(username) = LOWER(?)').get(creatorUsername);
+        assignedAdminId = creatorAdmin ? creatorAdmin.id : null;
+        assignedAdminUsername = creatorAdmin ? creatorAdmin.username : creatorUsername;
+        createdByAdmin = assignedAdminUsername;
+        validInviterCode = assignedAdminUsername || 'admin';
+
+        const codeBonus = Number(adminCode.bonus_balance);
+        startingBalance = Number.isFinite(codeBonus) ? codeBonus : 0.00;
+        startingVip = Math.max(1, parseInt(adminCode.vip_level || 1, 10));
 
         const newUses = adminCode.used_count + 1;
         let newStatus = 'active';
@@ -312,9 +356,9 @@ app.post('/api/auth/register', (req, res) => {
 
       const vipCfg = getVipTierConfig(startingVip);
       db.prepare(`
-        INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?)
-      `).run(username, passwordHash, pin, newCode, validInviterCode, startingBalance, 0.00, 0, vipCfg.daily_tasks, vipCfg.max_profit, startingVip, '', now);
+        INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, assigned_admin_id, assigned_admin_username, created_by_admin, trc20_address, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.00, ?, ?, ?, ?, ?, ?)
+      `).run(username, passwordHash, pin, newCode, validInviterCode, startingBalance, 0.00, 0, vipCfg.daily_tasks, vipCfg.max_profit, startingVip, assignedAdminId, assignedAdminUsername, createdByAdmin, '', now);
 
       const created = db.prepare('SELECT id, username, invite_code, invited_by, balance, frozen_balance, team_commission_unclaimed, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, tasks_allowed, bound_partner_id, bound_partner_username, trc20_address, status FROM users WHERE LOWER(username) = LOWER(?)').get(username);
       return { user: created };
@@ -1263,19 +1307,41 @@ app.post('/api/admin/login', (req, res) => {
   });
 });
 
-// Admin Dashboard Summary
+// Admin Dashboard Summary (Scoped by RBAC)
 app.get('/api/admin/dashboard-stats', adminAuthMiddleware, (req, res) => {
-  const totalUsers = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
-  const totalBalance = db.prepare('SELECT SUM(balance) as total FROM users').get().total || 0;
-  const pendingRecharges = db.prepare('SELECT COUNT(*) as count FROM recharges WHERE status = ?').get('pending').count;
-  const pendingWithdrawals = db.prepare('SELECT COUNT(*) as count FROM withdrawals WHERE status = ?').get('pending').count;
-  const completedOrders = db.prepare('SELECT COUNT(*) as count FROM orders WHERE status = ?').get('completed').count;
-  const activeLuckyOrders = db.prepare('SELECT COUNT(*) as count FROM lucky_order_triggers WHERE is_active = 1').get().count;
-  const activeTokens = db.prepare("SELECT COUNT(*) as count FROM admin_invite_codes WHERE status = 'active'").get().count;
-  const pendingVip = db.prepare("SELECT COUNT(*) as count FROM vip_upgrade_requests WHERE status = 'pending'").get().count;
+  const scopedUsers = db.prepare('SELECT id, balance, assigned_admin_id, assigned_admin_username, created_by_admin, invited_by FROM users').all()
+    .filter(u => canAdminAccessUser(req.admin, u));
+  const scopedUserIds = new Set(scopedUsers.map(u => u.id));
+  const totalUsers = scopedUsers.length;
+  const totalBalance = scopedUsers.reduce((sum, u) => sum + (parseFloat(u.balance) || 0), 0);
+
+  const pendingRecharges = req.admin.role === 'superadmin' || req.admin.role === 'finance'
+    ? db.prepare("SELECT COUNT(*) as count FROM recharges WHERE status = 'pending'").get().count
+    : db.prepare("SELECT user_id FROM recharges WHERE status = 'pending'").all().filter(r => scopedUserIds.has(r.user_id)).length;
+
+  const pendingWithdrawals = req.admin.role === 'superadmin' || req.admin.role === 'finance'
+    ? db.prepare("SELECT COUNT(*) as count FROM withdrawals WHERE status = 'pending'").get().count
+    : db.prepare("SELECT user_id FROM withdrawals WHERE status = 'pending'").all().filter(w => scopedUserIds.has(w.user_id)).length;
+
+  const completedOrders = req.admin.role === 'superadmin' || req.admin.role === 'finance'
+    ? db.prepare("SELECT COUNT(*) as count FROM orders WHERE status = 'completed'").get().count
+    : db.prepare("SELECT user_id FROM orders WHERE status = 'completed'").all().filter(o => scopedUserIds.has(o.user_id)).length;
+
+  const activeLuckyOrders = req.admin.role === 'superadmin'
+    ? db.prepare('SELECT COUNT(*) as count FROM lucky_order_triggers WHERE is_active = 1').get().count
+    : db.prepare('SELECT user_id FROM lucky_order_triggers WHERE is_active = 1').all().filter(l => scopedUserIds.has(l.user_id)).length;
+
+  const activeTokens = req.admin.role === 'superadmin'
+    ? db.prepare("SELECT COUNT(*) as count FROM admin_invite_codes WHERE status = 'active'").get().count
+    : db.prepare("SELECT COUNT(*) as count FROM admin_invite_codes WHERE status = 'active' AND LOWER(created_by) = LOWER(?)").get(req.admin.username).count;
+
+  const pendingVip = req.admin.role === 'superadmin'
+    ? db.prepare("SELECT COUNT(*) as count FROM vip_upgrade_requests WHERE status = 'pending'").get().count
+    : db.prepare("SELECT user_id FROM vip_upgrade_requests WHERE status = 'pending'").all().filter(v => scopedUserIds.has(v.user_id)).length;
 
   res.json({
     success: true,
+    caller_role: req.admin.role,
     stats: {
       total_users: totalUsers,
       total_user_balance: totalBalance.toFixed(2),
@@ -1343,7 +1409,8 @@ app.post('/api/admin/users', adminAuthMiddleware, requireRole('superadmin', 'man
     }
     const vip = Math.max(1, parseInt(vip_level || 1, 10));
     const tierCfg = getVipTierConfig(vip);
-    const initialBal = parseFloat(balance !== undefined ? balance : 200.00);
+    const parsedBal = parseFloat(balance);
+    const initialBal = Number.isFinite(parsedBal) ? parsedBal : 0.00;
     const dailyTasks = max_daily_tasks ? parseInt(max_daily_tasks, 10) : tierCfg.daily_tasks;
     const maxProfit = max_profit !== undefined ? parseFloat(max_profit) : tierCfg.max_profit;
     const tasksAllowedVal = tasks_allowed !== undefined ? parseInt(tasks_allowed, 10) : 1;
@@ -1481,7 +1548,9 @@ app.delete('/api/admin/users/:id', adminAuthMiddleware, requireRole('superadmin'
 // ADMIN INVITATION CODES & TOKENS GENERATOR
 // =============================================================
 app.get('/api/admin/invite-codes', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
-  const rows = db.prepare('SELECT * FROM admin_invite_codes ORDER BY id DESC').all();
+  const rows = req.admin.role === 'superadmin'
+    ? db.prepare('SELECT * FROM admin_invite_codes ORDER BY id DESC').all()
+    : db.prepare('SELECT * FROM admin_invite_codes WHERE LOWER(created_by) = LOWER(?) ORDER BY id DESC').all(req.admin.username);
   const codes = rows.map(c => ({
     ...c,
     times_used: c.used_count,
@@ -1494,8 +1563,10 @@ app.post('/api/admin/invite-codes/generate', adminAuthMiddleware, requireRole('s
   try {
     const { custom_code, code: directCode, count, bonus_balance, max_uses, vip_level } = req.body;
     const targetCustomCode = (custom_code || directCode || '').toString().trim();
-    const bonus = parseFloat(bonus_balance !== undefined ? bonus_balance : 200.00);
-    const uses = parseInt(max_uses !== undefined ? max_uses : 1, 10);
+    const parsedBonus = parseFloat(bonus_balance);
+    const bonus = Number.isFinite(parsedBonus) ? parsedBonus : 0.00;
+    const parsedUses = parseInt(max_uses, 10);
+    const uses = (Number.isFinite(parsedUses) && parsedUses >= 0) ? parsedUses : 1;
     const vip = Math.max(1, parseInt(vip_level || 1, 10));
     const now = new Date().toISOString();
 
@@ -1533,6 +1604,11 @@ app.post('/api/admin/invite-codes/generate', adminAuthMiddleware, requireRole('s
 });
 
 app.delete('/api/admin/invite-codes/:id', adminAuthMiddleware, requireRole('superadmin', 'manager', 'agent'), (req, res) => {
+  const row = db.prepare('SELECT * FROM admin_invite_codes WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ success: false, message: 'Invite token not found.' });
+  if (req.admin.role !== 'superadmin' && (row.created_by || '').toLowerCase() !== (req.admin.username || '').toLowerCase()) {
+    return res.status(403).json({ success: false, message: 'Access denied. You can only delete your own invite codes.' });
+  }
   db.prepare('DELETE FROM admin_invite_codes WHERE id = ?').run(req.params.id);
   res.json({ success: true, message: 'Invite token deleted successfully.' });
 });

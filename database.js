@@ -22,6 +22,7 @@ const DEFAULT_SYSTEM_SETTINGS = {
   default_commission_rate: '0.006',
   default_daily_tasks: '60',
   default_max_profit: '10.00',
+  default_signup_bonus: '0',
   customer_service_url: 'https://t.me/review_robot_support',
   customer_service_whatsapp: '+1 (555) 789-2026',
   admin_secret_path: '/secret-admin-portal-xyz',
@@ -310,7 +311,7 @@ function initDatabase() {
     CREATE TABLE IF NOT EXISTS admin_invite_codes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       code TEXT UNIQUE NOT NULL,
-      bonus_balance REAL DEFAULT 200.00,
+      bonus_balance REAL DEFAULT 0.00,
       max_uses INTEGER DEFAULT 1, -- 0 for unlimited, 1 for single-use
       used_count INTEGER DEFAULT 0,
       vip_level INTEGER DEFAULT 1,

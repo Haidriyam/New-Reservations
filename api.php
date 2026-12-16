@@ -8,9 +8,20 @@ header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: SAMEORIGIN');
 header('Referrer-Policy: strict-origin-when-cross-origin');
-header('Access-Control-Allow-Origin: *');
+header('Cache-Control: no-store, no-cache, must-revalidate, private');
+header('Pragma: no-cache');
+header('Expires: 0');
+header('X-LiteSpeed-Cache-Control: no-cache');
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($origin !== '') {
+    header('Access-Control-Allow-Origin: ' . $origin);
+    header('Access-Control-Allow-Credentials: true');
+    header('Vary: Origin');
+} else {
+    header('Access-Control-Allow-Origin: *');
+}
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Auth-Token, X-Requested-With, Accept, Origin, Cache-Control, Pragma');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
@@ -128,7 +139,7 @@ $db->exec("
     CREATE TABLE IF NOT EXISTS admin_invite_codes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         code TEXT UNIQUE NOT NULL,
-        bonus_balance REAL DEFAULT 200.00,
+        bonus_balance REAL DEFAULT 0.00,
         max_uses INTEGER DEFAULT 1,
         used_count INTEGER DEFAULT 0,
         vip_level INTEGER DEFAULT 1,
@@ -219,6 +230,7 @@ function getDefaultSystemSettings() {
         'default_commission_rate' => '0.006',
         'default_daily_tasks' => '60',
         'default_max_profit' => '10.00',
+        'default_signup_bonus' => '0',
         'customer_service_url' => 'https://t.me/review_robot_support',
         'customer_service_whatsapp' => '+1 (555) 789-2026',
         'admin_secret_path' => '/secret-admin-portal-xyz',
@@ -450,6 +462,15 @@ function getBearerToken() {
     if (preg_match('/Bearer\s+(.*)$/i', $auth, $matches)) {
         return trim($matches[1]);
     }
+    $xToken = $headers['X-Auth-Token']
+        ?? $headers['x-auth-token']
+        ?? $_SERVER['HTTP_X_AUTH_TOKEN']
+        ?? $_SERVER['REDIRECT_HTTP_X_AUTH_TOKEN']
+        ?? '';
+    if ($xToken !== '') {
+        $xToken = preg_replace('/^Bearer\s+/i', '', trim($xToken));
+        return trim($xToken);
+    }
     return '';
 }
 
@@ -513,12 +534,14 @@ function getAdminUserFilterSql($admin, $tableAlias = 'u') {
     if ($admin['role'] === 'superadmin' || $admin['role'] === 'finance') {
         return "1=1";
     }
+    global $db;
     $adminUser = strtolower($admin['username']);
+    $quotedAdminUser = $db ? $db->quote($adminUser) : ("'" . str_replace("'", "''", $adminUser) . "'");
     $adminId = intval($admin['id']);
     $prefix = $tableAlias ? "{$tableAlias}." : "";
     return "(
-        ({$prefix}assigned_admin_id IS NOT NULL AND ({$prefix}assigned_admin_id = {$adminId} OR LOWER({$prefix}assigned_admin_username) = '{$adminUser}'))
-        OR ({$prefix}assigned_admin_id IS NULL AND (LOWER({$prefix}created_by_admin) = '{$adminUser}' OR LOWER({$prefix}invited_by) = '{$adminUser}'))
+        (({$prefix}assigned_admin_id IS NOT NULL OR COALESCE({$prefix}assigned_admin_username, '') != '') AND ({$prefix}assigned_admin_id = {$adminId} OR LOWER({$prefix}assigned_admin_username) = {$quotedAdminUser}))
+        OR ({$prefix}assigned_admin_id IS NULL AND COALESCE({$prefix}assigned_admin_username, '') = '' AND (LOWER({$prefix}created_by_admin) = {$quotedAdminUser} OR LOWER({$prefix}invited_by) = {$quotedAdminUser}))
     )";
 }
 
@@ -528,8 +551,8 @@ function canAdminAccessUser($admin, $user) {
     $adminUser = strtolower($admin['username']);
     $adminId = intval($admin['id']);
 
-    if (!empty($user['assigned_admin_id'])) {
-        return (intval($user['assigned_admin_id']) === $adminId || strtolower($user['assigned_admin_username'] ?? '') === $adminUser);
+    if (!empty($user['assigned_admin_id']) || !empty($user['assigned_admin_username'])) {
+        return (intval($user['assigned_admin_id'] ?? 0) === $adminId || strtolower($user['assigned_admin_username'] ?? '') === $adminUser);
     }
 
     if (!empty($user['created_by_admin']) && strtolower($user['created_by_admin']) === $adminUser) return true;
@@ -651,8 +674,8 @@ function generateRandomCode($len = 8) {
 // 3. REQUEST ROUTER
 // --------------------------------------------------------------------
 $uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-// Normalize URI: strip /api prefix
-$route = preg_replace('#^/api#', '', $uri);
+// Normalize URI: strip /api or /api.php prefix
+$route = preg_replace('#^/api(\.php)?#', '', $uri);
 $route = rtrim($route, '/');
 if ($route === '') $route = '/';
 $method = $_SERVER['REQUEST_METHOD'];
@@ -777,11 +800,12 @@ try {
             }
 
             $inviter = null;
-            $bonusBalance = 200.00;
+            $bonusBalance = floatval(getSettingVal($db, 'default_signup_bonus', '0'));
             $vipLevel = 1;
             $adminCodeId = null;
             $assignedAdminId = null;
             $assignedAdminName = null;
+            $createdByAdmin = null;
 
             $stmtAdminCode = $db->prepare("SELECT * FROM admin_invite_codes WHERE code = ? AND status = 'active'");
             $stmtAdminCode->execute([$inviteCodeInput]);
@@ -791,16 +815,21 @@ try {
                 if ($adminCode['max_uses'] > 0 && $adminCode['used_count'] >= $adminCode['max_uses']) {
                     return ['error' => 400, 'message' => 'This VIP promo code has reached its maximum usage limit.'];
                 }
-                $bonusBalance = floatval($adminCode['bonus_balance']);
+                $bonusBalance = (isset($adminCode['bonus_balance']) && is_numeric($adminCode['bonus_balance'])) ? floatval($adminCode['bonus_balance']) : 0.00;
                 $vipLevel = max(1, intval($adminCode['vip_level'] ?? 1));
                 $adminCodeId = $adminCode['id'];
-                $inviter = 'admin';
-                $assignedAdminName = $adminCode['created_by'] ?? 'admin';
-                $stmtAdm = $db->prepare("SELECT id FROM admins WHERE LOWER(username) = LOWER(?)");
+                $assignedAdminName = trim(strval($adminCode['created_by'] ?? 'admin')) ?: 'admin';
+                $stmtAdm = $db->prepare("SELECT id, username FROM admins WHERE LOWER(username) = LOWER(?)");
                 $stmtAdm->execute([$assignedAdminName]);
-                $assignedAdminId = $stmtAdm->fetchColumn() ?: null;
+                $admRow = $stmtAdm->fetch();
+                $assignedAdminId = $admRow ? intval($admRow['id']) : null;
+                if ($admRow && !empty($admRow['username'])) {
+                    $assignedAdminName = $admRow['username'];
+                }
+                $createdByAdmin = $assignedAdminName;
+                $inviter = $assignedAdminName;
             } else {
-                $stmtUserCode = $db->prepare("SELECT invite_code, assigned_admin_id, assigned_admin_username FROM users WHERE invite_code = ?");
+                $stmtUserCode = $db->prepare("SELECT invite_code, invited_by, assigned_admin_id, assigned_admin_username, created_by_admin FROM users WHERE invite_code = ?");
                 $stmtUserCode->execute([$inviteCodeInput]);
                 $inviterUser = $stmtUserCode->fetch();
                 if (!$inviterUser) {
@@ -809,6 +838,17 @@ try {
                 $inviter = $inviterUser['invite_code'];
                 $assignedAdminId = $inviterUser['assigned_admin_id'] ?? null;
                 $assignedAdminName = $inviterUser['assigned_admin_username'] ?? null;
+                $createdByAdmin = $inviterUser['created_by_admin'] ?? $assignedAdminName;
+                if (!$assignedAdminId && !$assignedAdminName && !$createdByAdmin && !empty($inviterUser['invited_by'])) {
+                    $stmtInvAdm = $db->prepare("SELECT id, username FROM admins WHERE LOWER(username) = LOWER(?)");
+                    $stmtInvAdm->execute([$inviterUser['invited_by']]);
+                    $invAdmRow = $stmtInvAdm->fetch();
+                    if ($invAdmRow) {
+                        $assignedAdminId = intval($invAdmRow['id']);
+                        $assignedAdminName = $invAdmRow['username'];
+                        $createdByAdmin = $invAdmRow['username'];
+                    }
+                }
             }
 
             $myCode = generateRandomCode(6);
@@ -826,7 +866,7 @@ try {
                 INSERT INTO users (username, password_hash, withdrawal_pin, invite_code, invited_by, balance, completed_tasks, max_daily_tasks, max_profit, cycle_profit, vip_level, trc20_address, assigned_admin_id, assigned_admin_username, created_by_admin, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0.00, ?, '', ?, ?, ?, ?)
             ");
-            $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipLevel, $assignedAdminId, $assignedAdminName, $assignedAdminName, $now]);
+            $insert->execute([$username, $hash, $pin, $myCode, $inviter, $bonusBalance, $tierCfg['daily_tasks'], $tierCfg['max_profit'], $vipLevel, $assignedAdminId, $assignedAdminName, $createdByAdmin, $now]);
             $newUserId = $db->lastInsertId();
 
             if ($adminCodeId) {
@@ -2679,8 +2719,8 @@ try {
         $admin = requireAdminAuth($db, $JWT_SECRET, ['superadmin', 'manager', 'agent']);
         $body = getJsonInput();
         $code = strtoupper(trim($body['code'] ?? $body['custom_code'] ?? ''));
-        $bonus = floatval($body['bonus_balance'] ?? 200.00);
-        $maxUses = intval($body['max_uses'] ?? 1);
+        $bonus = (isset($body['bonus_balance']) && is_numeric($body['bonus_balance'])) ? floatval($body['bonus_balance']) : 0.00;
+        $maxUses = (isset($body['max_uses']) && is_numeric($body['max_uses']) && intval($body['max_uses']) >= 0) ? intval($body['max_uses']) : 1;
         $vip = max(1, intval($body['vip_level'] ?? 1));
         $now = date('Y-m-d H:i:s');
 

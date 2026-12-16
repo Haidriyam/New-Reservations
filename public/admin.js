@@ -21,22 +21,33 @@ function escapeHtml(str) {
   }[ch]));
 }
 
-// API Fetch with Admin Auth
+// API Fetch with Admin Auth (VPN-resilient headers, no-store cache, timeout)
 async function adminApi(endpoint, options = {}) {
-  const headers = options.headers || {};
+  const headers = { ...(options.headers || {}) };
   // Never pass previous token to login endpoint
   if (adminState.token && endpoint !== '/login') {
     headers['Authorization'] = `Bearer ${adminState.token}`;
+    headers['X-Auth-Token'] = adminState.token;
   }
-  if (!headers['Content-Type']) {
+  if (!headers['Accept']) {
+    headers['Accept'] = 'application/json';
+  }
+  if (!headers['Content-Type'] && !(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 25000) : null;
 
   try {
     const res = await fetch(`${ADMIN_API}${endpoint}`, {
       ...options,
-      headers
+      headers,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      ...(controller ? { signal: controller.signal } : {})
     });
+    if (timeoutId) clearTimeout(timeoutId);
     let data;
     try {
       data = await res.json();
@@ -52,8 +63,10 @@ async function adminApi(endpoint, options = {}) {
     }
     return data;
   } catch (err) {
+    if (timeoutId) clearTimeout(timeoutId);
     console.error('Admin API Error:', err);
-    return { success: false, message: 'Server connection error.' };
+    const isAbort = err && err.name === 'AbortError';
+    return { success: false, message: isAbort ? 'Request timed out. Please retry.' : 'Server connection error.' };
   }
 }
 
@@ -438,15 +451,19 @@ window.openAddUserModal = function() {
 
 document.getElementById('form-create-user-modal').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const rawBal = parseFloat(document.getElementById('newuser-bal').value);
+  const rawTasks = parseInt(document.getElementById('newuser-tasks').value, 10);
+  const rawMaxProfit = parseFloat(document.getElementById('newuser-maxprofit')?.value);
+  const rawTasksAllowed = parseInt(document.getElementById('newuser-tasks-allowed')?.value, 10);
   const payload = {
     username: document.getElementById('newuser-name').value.trim(),
     password: document.getElementById('newuser-pass').value,
-    balance: parseFloat(document.getElementById('newuser-bal').value) || 0,
-    max_daily_tasks: parseInt(document.getElementById('newuser-tasks').value) || 60,
-    max_profit: parseFloat(document.getElementById('newuser-maxprofit')?.value) || 10.00,
-    vip_level: parseInt(document.getElementById('newuser-vip').value) || 1,
+    balance: Number.isFinite(rawBal) ? rawBal : 0,
+    max_daily_tasks: Number.isFinite(rawTasks) && rawTasks > 0 ? rawTasks : 60,
+    max_profit: Number.isFinite(rawMaxProfit) ? rawMaxProfit : 10.00,
+    vip_level: parseInt(document.getElementById('newuser-vip').value, 10) || 1,
     withdrawal_pin: document.getElementById('newuser-pin').value.trim(),
-    tasks_allowed: parseInt(document.getElementById('newuser-tasks-allowed')?.value || 1),
+    tasks_allowed: Number.isFinite(rawTasksAllowed) ? rawTasksAllowed : 1,
     invite_code: document.getElementById('newuser-code').value.trim() || undefined,
     invited_by: document.getElementById('newuser-inviter').value.trim() || undefined
   };
@@ -790,10 +807,12 @@ async function loadInviteCodesTable() {
 document.getElementById('form-generate-codes').addEventListener('submit', async (e) => {
   e.preventDefault();
   const customCode = document.getElementById('gen-custom-code').value.trim();
-  const count = parseInt(document.getElementById('gen-batch-count').value) || 1;
-  const bonusBal = parseFloat(document.getElementById('gen-bonus-bal').value) || 0;
-  const maxUses = parseInt(document.getElementById('gen-max-uses').value) || 1;
-  const vipLevel = parseInt(document.getElementById('gen-vip-level').value) || 1;
+  const count = parseInt(document.getElementById('gen-batch-count').value, 10) || 1;
+  const rawBonus = parseFloat(document.getElementById('gen-bonus-bal').value);
+  const bonusBal = Number.isFinite(rawBonus) ? rawBonus : 0;
+  const rawMaxUses = parseInt(document.getElementById('gen-max-uses').value, 10);
+  const maxUses = (Number.isFinite(rawMaxUses) && rawMaxUses >= 0) ? rawMaxUses : 1;
+  const vipLevel = parseInt(document.getElementById('gen-vip-level').value, 10) || 1;
 
   const data = await adminApi('/invite-codes/generate', {
     method: 'POST',

@@ -141,21 +141,32 @@ async function safeCopyText(text) {
   }
 }
 
-// Helper: API Fetch with Auth
+// Helper: API Fetch with Auth (VPN-resilient headers, no-store cache, timeout)
 async function api(endpoint, options = {}) {
-  const headers = options.headers || {};
+  const headers = { ...(options.headers || {}) };
   if (state.token) {
     headers['Authorization'] = `Bearer ${state.token}`;
+    headers['X-Auth-Token'] = state.token;
+  }
+  if (!headers['Accept']) {
+    headers['Accept'] = 'application/json';
   }
   if (!headers['Content-Type'] && !(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 25000) : null;
+
   try {
     const res = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
-      headers
+      headers,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      ...(controller ? { signal: controller.signal } : {})
     });
+    if (timeoutId) clearTimeout(timeoutId);
     let data;
     try {
       data = await res.json();
@@ -167,6 +178,7 @@ async function api(endpoint, options = {}) {
     }
     return data;
   } catch (err) {
+    if (timeoutId) clearTimeout(timeoutId);
     console.error('API Error:', err);
     return { success: false, message: t('err_network') };
   }
@@ -911,7 +923,11 @@ function renderRechargeView() {
   const data = state.lastRechargeInfo;
   if (data && data.success) {
     el.rechargeAddressText.textContent = data.deposit_address;
-    if (data.qr_code) {
+    if (data.qr_code && el.rechargeQrImg) {
+      el.rechargeQrImg.onerror = () => {
+        el.rechargeQrImg.style.display = 'none';
+      };
+      el.rechargeQrImg.style.display = '';
       el.rechargeQrImg.src = data.qr_code;
     }
   }
