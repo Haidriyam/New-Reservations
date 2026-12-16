@@ -31,25 +31,31 @@ jobs:
             echo "host=$HOST" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 📂 Sync Files to Hosting Server
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ steps.resolve-ftp.outputs.host }}
-          username: ${{ secrets.FTP_USERNAME || 'u917400531.adminnew' }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          port: ${{ secrets.FTP_PORT || 21 }}
-          protocol: ftp
-          # Hostinger FTP user u917400531.adminnew maps directly to /home/u917400531/domains/ali-express.live/public_html
-          # Set secrets.FTP_SERVER_DIR to /home/u917400531/domains/ali-express.live/public_html/ if using a root FTP account
-          server-dir: ${{ secrets.FTP_SERVER_DIR || './' }}
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            **/.env
-            **/*.sqlite*
-            **/platform.db*
-            **/uploads/**
-            **/*.zip
-            **/*.py
-            **/New-Reservations-Export/**
+      - name: 📦 Install LFTP
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      - name: 📂 Sync Files to Hosting Server (FTPS via LFTP)
+        env:
+          FTP_HOST: ${{ steps.resolve-ftp.outputs.host }}
+          FTP_USER: ${{ secrets.FTP_USERNAME || 'u917400531.adminnew' }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+          FTP_PORT: ${{ secrets.FTP_PORT || '21' }}
+          FTP_DIR: ${{ secrets.FTP_SERVER_DIR || '.' }}
+        run: |
+          if [ -z "$FTP_PASS" ]; then
+            echo "::error::FTP_PASSWORD secret is not set."
+            exit 1
+          fi
+          mkdir -p "$HOME/.lftp"
+          printf '%s\n' \
+            'set cmd:fail-exit true' \
+            'set net:max-retries 5' \
+            'set net:reconnect-interval-base 2' \
+            'set net:timeout 30' \
+            'set ssl:verify-certificate false' \
+            'set ftp:ssl-allow true' \
+            'set ftp:ssl-force true' \
+            'set ftp:ssl-protect-data true' \
+            'set ftp:passive-mode true' \
+            'set ftp:use-epsv false' > "$HOME/.lftp/rc"
+          LFTP_PASSWORD="$FTP_PASS" lftp --env-password -u "$FTP_USER" -p "$FTP_PORT" "ftp://$FTP_HOST" -e "mirror -R --no-perms --no-umask --parallel=2 --verbose --exclude-glob .git/ --exclude-glob .gitignore --exclude-glob .github/ --exclude-glob node_modules/ --exclude-glob .env --exclude-glob '*.sqlite*' --exclude-glob 'platform.db*' --exclude-glob uploads/ --exclude-glob public/uploads/ --exclude-glob '*.zip' --exclude-glob '*.py' --exclude-glob New-Reservations-Export/ . \"$FTP_DIR\"; bye"
