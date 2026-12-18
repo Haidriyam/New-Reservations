@@ -178,6 +178,9 @@ try {
     $db->exec("ALTER TABLE users ADD COLUMN cycle_profit REAL DEFAULT 0.00;");
 } catch (Exception $e) {}
 try {
+    $db->exec("ALTER TABLE users ADD COLUMN regular_cycle_profit REAL DEFAULT 0.00;");
+} catch (Exception $e) {}
+try {
     $db->exec("ALTER TABLE users ADD COLUMN tasks_allowed INTEGER DEFAULT 1;");
 } catch (Exception $e) {}
 try {
@@ -1352,8 +1355,8 @@ try {
 
         $price = floatval($product['price']);
         $maxProfit = (isset($user['max_profit']) && floatval($user['max_profit']) > 0) ? floatval($user['max_profit']) : $tierCfg['max_profit'];
-        $cycleProfit = floatval($user['cycle_profit'] ?? 0.00);
-        $remProfit = max(0.0, round($maxProfit - $cycleProfit, 2));
+        $regularCycleProfit = floatval($user['regular_cycle_profit'] ?? 0.00);
+        $remProfit = max(0.0, round($maxProfit - $regularCycleProfit, 2));
         $remTasks = max(1, $effectiveDailyTasks - intval($user['completed_tasks']));
 
         if ($remProfit <= 0) {
@@ -1470,9 +1473,12 @@ try {
             $newBal = round(floatval($user['balance']) + $comm, 2);
             $newTasks = intval($user['completed_tasks']) + 1;
             $newCycleProfit = round(floatval($user['cycle_profit'] ?? 0.0) + $comm, 2);
+            $newRegularCycleProfit = ($triggerId > 0)
+                ? floatval($user['regular_cycle_profit'] ?? 0.0)
+                : round(floatval($user['regular_cycle_profit'] ?? 0.0) + $comm, 2);
 
-            $db->prepare("UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ? WHERE id = ?")
-               ->execute([$newBal, $newTasks, $newCycleProfit, $user['id']]);
+            $db->prepare("UPDATE users SET balance = ?, completed_tasks = ?, cycle_profit = ?, regular_cycle_profit = ? WHERE id = ?")
+               ->execute([$newBal, $newTasks, $newCycleProfit, $newRegularCycleProfit, $user['id']]);
 
             if (!empty($user['invited_by'])) {
                 $l1Rate = floatval(getSettingVal($db, 'referral_commission_l1', '0.16'));
@@ -2151,7 +2157,7 @@ try {
         $resetCycle = !empty($body['reset_cycle_profit']) || ($comp === 0);
 
         if ($resetCycle) {
-            $db->prepare("UPDATE users SET completed_tasks = ?, max_daily_tasks = ?, max_profit = ?, cycle_profit = 0.00 WHERE id = ?")->execute([$comp, $max, $profit, $uid]);
+            $db->prepare("UPDATE users SET completed_tasks = ?, max_daily_tasks = ?, max_profit = ?, cycle_profit = 0.00, regular_cycle_profit = 0.00 WHERE id = ?")->execute([$comp, $max, $profit, $uid]);
         } else {
             $db->prepare("UPDATE users SET completed_tasks = ?, max_daily_tasks = ?, max_profit = ? WHERE id = ?")->execute([$comp, $max, $profit, $uid]);
         }
@@ -2994,13 +3000,13 @@ try {
             } else {
                 if (isset($areaMap['orders'])) {
                     $db->exec("DELETE FROM orders");
-                    $db->exec("UPDATE users SET completed_tasks = 0, cycle_profit = 0.00");
+                    $db->exec("UPDATE users SET completed_tasks = 0, cycle_profit = 0.00, regular_cycle_profit = 0.00");
                     $seqToReset[] = 'orders';
                     $items[] = 'Cleared all orders & reset user daily task progress';
                 }
 
                 if (isset($areaMap['user_counters'])) {
-                    $db->exec("UPDATE users SET completed_tasks = 0, cycle_profit = 0.00, team_commission_unclaimed = 0.00");
+                    $db->exec("UPDATE users SET completed_tasks = 0, cycle_profit = 0.00, regular_cycle_profit = 0.00, team_commission_unclaimed = 0.00");
                     $items[] = 'Reset all users daily task counts, cycle profits, and unclaimed team commissions';
                 }
 
