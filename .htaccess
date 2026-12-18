@@ -1,6 +1,7 @@
 # Review Robot - Production Apache / LiteSpeed Configuration
 
 DirectoryIndex public/index.html index.html index.php
+Options -Indexes
 
 # Block direct HTTP access to databases, environment files, git metadata, and Node backend files
 <FilesMatch "(^\.env|^\.git|\.sqlite.*$|\.db.*$|^package(-lock)?\.json$|^server\.js$|^database\.js$|^README\.md$)">
@@ -17,6 +18,7 @@ DirectoryIndex public/index.html index.html index.php
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Robots-Tag "noindex, nofollow, noarchive"
 </IfModule>
 
 <FilesMatch "^api\.php$">
